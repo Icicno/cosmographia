@@ -1,0 +1,320 @@
+# Cosmographia（宇宙纪实录）：分阶段开发与 Swarm 协同执行计划
+
+> **项目名称**：**Cosmographia · 宇宙纪实录**（工程根目录：`cosmographia/`）
+>
+> **文档状态**：V2.1 终版定稿（整合 V2.0 复审全部整改项、拆分重载 Worker 1C/3A、采用 Vitest + `curl` + Playwright MCP 门禁）
+>
+> **前置依赖文档**：`docs/cosmic_website_design_spec.md`、`AGENTS.md`、`.agents/skills/*/SKILL.md`
+>
+> **执行模式**：`Phase 0` 单 Agent 串行初始化并锁死契约与兼容版本；`Phase 1 ~ Phase 4` 采用 `agy cli` 的 `/swarm` 并发模式推进；**每轮波次结束由单 Agent（Gate Agent）执行接线、自动化检查、Playwright MCP 巡检与 Git Tag**。
+
+---
+
+## 1. `/swarm` 协同开发与 Git 治理准则
+
+1. **契约与接口桩先行**：Phase 0 锁定数据库、类型、Store、空间数学纯函数库（`scale.ts`/`orbits.ts`/`astro.ts`）、设备检测纯函数（`deviceDetect.ts`）以及跨阶段接口桩（`proxy.ts`、`assets.ts`、`usePerformanceTier.ts`、`shaders/index.ts`、`PostEffects.tsx`、`SceneRouter.tsx`、`page.tsx`）。后续 Worker 只填实现或调用签名，**严禁私自改动签名**。
+2. **波次接线归属门禁 Agent**：单个 Worker 严禁越权修改 `src/app/page.tsx` 或 `src/components/canvas/SceneRouter.tsx`；每轮 `/swarm` 结束后，统一由单 Agent 模式的 **Gate Agent** 完成本波次新模块的集成接线与全量验收。
+3. **负载均衡与强制引用 Skill**：原较重的 1C 与 3A 已拆分为 `1C + 1E` 和 `3A + 3E`，确保每个 Worker 上下文适中；每条 Worker 指令均显式 `@` 对应的 `SKILL.md`。
+4. **Git 分支与回滚策略**：
+   * 每次波次启动前确认工作区干净；
+   * 每轮门禁全部通过后，立即提交并打上里程碑标签：`git tag -a wave-0-pass`、`wave-1-pass`、`wave-2-pass`、`wave-3-pass`、`wave-4-pass`；
+   * 若某波次并发结果出现严重冲突或无法收敛，直接 `git reset --hard wave-<N-1>-pass` 回滚重跑单个失控 Worker。
+
+---
+
+## 2. 人工前置与并行准备任务表（非 Agent 任务）
+
+| 时间节点 | 人工任务 | 说明 |
+| :--- | :--- | :--- |
+| **Phase 0 启动前** | 准备本地 Docker Desktop、配置 `agy cli` 挂载 Playwright MCP（开启 GPU/有头模式）及美西 VPS | 本地用于跑 `docker-compose.dev.yml`；Playwright MCP 用于每轮门禁视觉与控制台自检；美西 VPS 用于早期骨架验通。 |
+| **Phase 1 期间** | 配置 Cloudflare R2（桶名 `cosmographia-assets`）并绑定自定义域名 | 应用 `docs/r2-cors.json`；如采用方案 C，在 Supabase **美西区域**建库并获取 `DATABASE_URL` 与 `DIRECT_URL`。 |
+| **Phase 2 期间** | 按 Worker 2E 提前产出的 `docs/ASSETS_GUIDE.md` 下载并转码 2K/4K WebP 贴图上传至 R2 | 提前一阶段准备素材，保证进入 Phase 3 时即可看到真实高清星球与星云。 |
+| **Phase 4 期间** | 配置 GitHub Secrets（GHCR / VPS SSH）、域名解析、外部 `/api/health` 监控与可选 CF Analytics | 完成 8 项人工三视图视觉巡检并正式上线方案 B 或方案 C。 |
+
+---
+
+## 3. 项目目录与 Worker 文件边界规划
+
+```text
+cosmographia/
+├── docs/
+│   ├── cosmic_website_design_spec.md     # 完整设计方案 (V2.1)
+│   ├── development_plan.md               # 本开发计划 (V2.1)
+│   ├── ASSETS_GUIDE.md                   # [Worker 2E 提前产出] 2K/4K WebP 素材收集与 R2 上传手册
+│   └── r2-cors.json                      # [Worker 4A] Cloudflare R2 跨域配置模板
+├── prisma/
+│   ├── schema.prisma                     # [Phase 0 锁定] cosmic_contents 完整表与 Enum
+│   ├── migrations/                       # [Phase 0 初始化] Prisma 迁移文件
+│   └── seed.ts                           # [Phase 0 锁定] 本地开发种子数据（覆盖 4 类+空白）
+├── prisma.config.ts                      # [Phase 0 锁定] Prisma 7 配置文件
+├── docker-compose.dev.yml                # [Phase 0 锁定] 本地开发 PostgreSQL 16 容器
+├── scripts/
+│   ├── build-star-data.ts                # [Worker 3B] HYG 恒星子集与星座数据预处理脚本
+│   ├── backup-pg.sh                      # [Worker 4A] 方案 B pg_dump + rclone 异地备份脚本
+│   └── supabase-keepalive.sh             # [Worker 4A] 方案 C Supabase 美西防休眠保活脚本
+├── tests/
+│   └── unit/                             # [Phase 0 / 1A / 1B] Vitest 单元测试（数学/设备检测/鉴权/SSRF/魔数/语种）
+├── src/
+│   ├── proxy.ts                          # [Phase 0 建骨架 -> Worker 2E 完善] Next 16 服务端移动 UA 分流至 /archive
+│   ├── generated/prisma/                 # [Prisma 7 自动生成] 强类型客户端
+│   ├── types/cosmic.ts                   # [Phase 0 锁定] 全局类型、DrawerMode、Visibility、API DTO
+│   ├── data/
+│   │   ├── celestialCatalog.ts           # [Phase 0 锁定] 23 个天体全量档案（含轨道/银河分层坐标/RA-DEC/hitboxRadius）
+│   │   └── constellations.ts             # [Worker 3B] 星座连线、艺术轮廓与星表子集数据
+│   ├── store/useCosmicStore.ts           # [Phase 0 锁定] Zustand 切片状态（含 transitionState/pendingFlyTo/simulationTime）
+│   ├── lib/
+│   │   ├── scale.ts                      # [Phase 0 锁定] 对数尺度压缩与半径映射纯函数
+│   │   ├── orbits.ts                     # [Phase 0 锁定] 确定性公转坐标 getBodyPosition(id, t)
+│   │   ├── astro.ts                      # [Phase 0 锁定] 赤道(RA/DEC)与银道坐标互换纯函数
+│   │   ├── deviceDetect.ts               # [Phase 0 锁定] 单一事实来源：isMobileUserAgent + detectWebGL2Support + force3d 解析
+│   │   ├── assets.ts                     # [Phase 0 建桩 -> Worker 3D 实现] R2 2K/4K WebP 与代理回退加载
+│   │   ├── prisma.ts                     # [Worker 1A] Prisma 7 (@prisma/adapter-pg) 单例
+│   │   ├── auth.ts                       # [Worker 1A] IP 限流、timingSafeEqual、JWT_SECRET Cookie、强制 CSRF Origin 校验
+│   │   ├── validation.ts                 # [Worker 1A] Zod 请求校验 Schema
+│   │   ├── scraper.ts                    # [Worker 1B] SSRF 防护 + Jina/Readability 抓取 + 去代码语种识别
+│   │   └── upload.ts                     # [Worker 1B] 图片 Magic Bytes 校验（禁 SVG）+ 可选 R2 S3 直传
+│   ├── shaders/
+│   │   ├── index.ts                      # [Phase 0 建桩 -> Worker 3C 实现] 着色器材质工厂接口
+│   │   ├── atmosphere.glsl.ts            # [Worker 3C] 地球昼夜灯光+菲涅尔大气（含 logdepthbuf）
+│   │   ├── sunCorona.glsl.ts             # [Worker 3C] 太阳日冕流动噪点（含 logdepthbuf）
+│   │   └── blackhole.glsl.ts             # [Worker 3C] 黑洞吸积盘与引力透镜（含 logdepthbuf）
+│   ├── hooks/
+│   │   ├── usePerformanceTier.ts         # [Phase 0 建桩 -> Worker 4C 实现] 性能分级与 WebGL2 预检 Hook
+│   │   └── useGlobalShortcuts.ts         # [Worker 4B] 全局快捷键（含 c c 暗号、焦点防冲突）
+│   ├── app/
+│   │   ├── api/
+│   │   │   ├── health/route.ts           # [Worker 1A] 应用与数据库连通性健康探活
+│   │   │   ├── auth/                     # [Worker 1A] login / logout / session
+│   │   │   ├── index/route.ts            # [Worker 1A] 纯公开轻量索引（绝不含草稿与 admin_only）
+│   │   │   ├── admin/index/route.ts      # [Worker 1A] 管理员专属全量索引（no-store）
+│   │   │   ├── contents/                 # [Worker 1A] 内容查询与强鉴权 CRUD（软删除）
+│   │   │   ├── scrape/route.ts           # [Worker 1B] 受 SSRF 保护的外链抓取接口
+│   │   │   └── upload/route.ts           # [Worker 1B] 强制鉴权+CSRF+魔数校验的 R2 图片上传接口
+│   │   ├── archive/                      # [Worker 2E] 移动端 2D 只读降级与桌面 SSR 归档页
+│   │   │   ├── page.tsx                  # 2D 星空目录（零 Three.js 依赖，无管理员入口）
+│   │   │   └── [slug]/page.tsx           # 独立 SSR 分享文章页（含 OG Meta + 3D 定位跳转）
+│   │   ├── sitemap.ts                    # [Worker 2E] 动态 SEO Sitemap
+│   │   ├── layout.tsx                    # [Phase 0 锁定] 根布局、Cosmographia Metadata 与可选 CF Analytics
+│   │   ├── globals.css                   # [Phase 0 锁定] 深空暗色与毛玻璃工具类
+│   │   └── page.tsx                      # [Phase 0 集成壳 -> Gate Agent 逐波接线 -> Worker 4B 精修深链]
+│   └── components/
+│       ├── canvas/
+│       │   ├── SceneRouter.tsx           # [Phase 0 插槽 -> Gate Agent 逐波接线] 三视图路由与跃迁容器
+│       │   ├── PostEffects.tsx           # [Phase 0 实测兼容桩 -> Worker 3C 精修] <EffectComposer> + <Bloom>
+│       │   ├── TransitionWarp.tsx        # [Worker 3D] 跨视图星光跃迁过渡控制器
+│       │   ├── SceneCanvas.tsx / SolarSystem.tsx / CelestialBody.tsx                                 # [Worker 1C]
+│       │   ├── AsteroidBelt.tsx / Comet.tsx                                                          # [Worker 1E]
+│       │   ├── CameraRig.tsx / EarthSpawnOverlay.tsx                                                 # [Worker 1D]
+│       │   ├── MilkyWayScene.tsx                                                                     # [Worker 3A]
+│       │   ├── DeepSkyWonders.tsx                                                                    # [Worker 3E]
+│       │   └── DeepSpaceSphere.tsx                                                                   # [Worker 3B]
+│       ├── hud/                          # [Worker 2A / Worker 3B / Worker 3D]
+│       ├── drawer/                       # [Worker 2B]
+│       ├── starmap/                      # [Worker 2C]
+│       └── admin/                        # [Worker 2D]
+├── Dockerfile / docker-compose.pg.yml / docker-compose.supabase.yml / Caddyfile / vercel.json / .github/workflows/deploy.yml  # [Worker 4A]
+```
+
+---
+
+## 4. 分阶段详细任务与门禁标准
+
+### Phase 0：工程底座、契约锁死、设备检测骨架与版本兼容实测（单 Agent 串行）
+
+* **核心交付**：
+  1. 初始化 Next.js 16 + React 19 + TypeScript 5 + Tailwind CSS，锁定全部核心依赖精确兼容版本并生成 lockfile；`next.config.mjs` 开启 `output: 'standalone'`（不配置开放通配符 `remotePatterns`）。
+  2. 安装全部生产与 Vitest 依赖（**不安装 `@playwright/test`**）；在 `PostEffects.tsx` 桩内实测导入 `@react-three/postprocessing` 的 `<EffectComposer>` 与 `<Bloom>`，通过 `tsc` 与 `next build` 验证 R3F v9 / React 19 零版本冲突。
+  3. 搭建 `docker-compose.dev.yml`（本地 PG 16 + `pg_isready` healthcheck），编写完整 `prisma/schema.prisma`、`prisma.config.ts`、`prisma/seed.ts`，执行首次 `migrate dev` 与 `seed`。
+  4. 锁定全部核心契约与纯函数库：`src/types/cosmic.ts`、`src/data/celestialCatalog.ts`（含 `hitboxRadius`）、`src/lib/scale.ts`、`src/lib/orbits.ts`、`src/lib/astro.ts`、`src/lib/deviceDetect.ts`（服务端 UA 判定 + 客户端 WebGL2 特征检测 + `force3d` 覆盖参数）。
+  5. 锁定 `src/store/useCosmicStore.ts`、Next 16 `src/proxy.ts` 骨架以及全部跨阶段接口桩：`assets.ts`、`usePerformanceTier.ts`、`shaders/index.ts`、`PostEffects.tsx`、`SceneRouter.tsx`、`page.tsx`（含挂载前 WebGL2 特征嗅探逻辑）。
+  6. 编写 `tests/unit/math-and-device.spec.ts` 验证 `scale.ts`/`orbits.ts`/`astro.ts`/`deviceDetect.ts`。
+* **Phase 0 门禁**：`npx vitest run && npm run lint && npx tsc --noEmit && npm run build` 全绿，本地 PG 种子数据就绪；打标 `wave-0-pass`。
+
+---
+
+### Phase 1（Swarm Wave 1）：安全后端管道 + 3D 太阳系与升空演出（5 个均衡 Worker）
+
+* **Worker 1A（安全鉴权、健康探活、索引与 CRUD）**：`prisma.ts`、`auth.ts`、`validation.ts`、`/api/health`、`/api/auth/*`、`/api/index`（纯公开）、`/api/admin/index`（私密 `no-store`）、`/api/contents/**` + Vitest 单测。
+* **Worker 1B（SSRF 防护抓取与魔数校验 R2 上传）**：`scraper.ts`、`upload.ts`、`/api/scrape`、`/api/upload`（强制 JWT + 强制 CSRF `Origin` + 文件头 Magic Bytes 校验禁 SVG，未配 R2 返回 501）+ Vitest 单测。
+* **Worker 1C（3D 画布、太阳与行星主体）**：`SceneCanvas.tsx`（含 `NODE_ENV === 'development'` 角落报错浮层与 `webglcontextlost` 兜底）、`SolarSystem.tsx`、`CelestialBody.tsx`（接入 `scale.ts`/`orbits.ts`/`assets.ts` 桩/`shaders/index.ts` 桩/`hitboxRadius` 碰撞球与点亮/草稿/未探索三态）。
+* **Worker 1E（小行星带、柯伊伯带与双彗星）**：`AsteroidBelt.tsx`（`InstancedMesh` 接入 `usePerformanceTier` 桩）、`Comet.tsx`（哈雷与海尔-波普彗星背日粒子彗尾与放大碰撞球）。
+* **Worker 1D（相机与地球升空演出）**：`CameraRig.tsx`（对接 `orbits.ts` 锁定追踪公转）、`EarthSpawnOverlay.tsx`（4.5s GSAP 演出 + `prefers-reduced-motion` 支持）。
+* **Wave 1 Gate Agent**：接线至 `SceneRouter.tsx` 与 `page.tsx`；执行自动化门禁 + `curl` 接口/安全/SSRF 冒烟 + Playwright MCP 核验地球升空与零 WebGL 报错；打标 `wave-1-pass`。
+
+---
+
+### Phase 2（Swarm Wave 2）：前台 UI、双模式后台、移动端 `/archive` 分流与素材手册（5 个 Worker）
+
+* **Worker 2A（主界面极简 HUD 与致谢）**：`MainHud.tsx`、`PlanetRail.tsx`、`AstronomicalVoices.tsx`、`ViewSwitcher.tsx`、`CreditsModal.tsx`。
+* **Worker 2B（右侧毛玻璃阅读面板）**：`InspectDrawer.tsx`、`ArticleView.tsx`、`ExternalView.tsx`、`RepoCardView.tsx`、`ToolLaunchpad.tsx`、`UnchartedCard.tsx`。
+* **Worker 2C（星图与全局检索）**：`StarMapModal.tsx`（含右下角管理员备用微标）、`SearchSidebar.tsx`、`VectorStarMap.tsx`。
+* **Worker 2D（管理员指挥官终端）**：`AdminAuthModal.tsx`、`CommanderConsole.tsx`、`ContentEditor.tsx`、`DualLangEditor.tsx`（明确支持**纯中文左编右预览** + **英文外链左右同步滚动对照编辑** + 可选 R2 粘贴/拖拽上传）。
+* **Worker 2E（`proxy.ts` 移动端分流、`/archive` SSR 与素材手册）**：完善 `src/proxy.ts` 移动 UA 分流（含 `/?post=<slug>` 精准映射至 `/archive/<slug>` 与 `force3d=1` 放行）、`src/app/archive/page.tsx`、`src/app/archive/[slug]/page.tsx`、`src/app/sitemap.ts`、`docs/ASSETS_GUIDE.md`。
+* **Wave 2 Gate Agent**：接线 2A–2D 至 `page.tsx`；用 `curl -I -A "iPhone"` 验证 `proxy.ts` 307 重定向至 `/archive`；用 Playwright MCP 跑通后台登录、外链抓取、双模式编辑、实时点亮与 `/archive/[slug]` 访问闭环；打标 `wave-2-pass`。
+
+---
+
+### Phase 3（Swarm Wave 3）：银河系 3D、分层奇观、深空天球与着色器（5 个均衡 Worker）
+
+* **Worker 3A（银河系 3D 棒旋粒子主体）**：`MilkyWayScene.tsx`（随 `usePerformanceTier` 动态调节 10 万/5 万/2 万 GPU 粒子四旋臂与银核辉光 + 猎户臂太阳系定位标）。
+* **Worker 3E（银河与河外 10 大分层深空奇观）**：`DeepSkyWonders.tsx`（艺术化对数分层排布防星云扎堆，M87\* 置于河外锚点，脉冲星严控 $\le 3\text{ Hz}$，支持点击聚焦联动阅读面板）。
+* **Worker 3B（深空全天球视图与星表预处理）**：`scripts/build-star-data.ts`、`src/data/constellations.ts`、`DeepSpaceSphere.tsx`（调用 `astro.ts`）、`DeepSpaceHud.tsx`。
+* **Worker 3C（带 `logdepthbuf` 的 GLSL 着色器与 `<Bloom>` 后期）**：`src/shaders/index.ts`、`atmosphere.glsl.ts`、`sunCorona.glsl.ts`、`blackhole.glsl.ts`、`PostEffects.tsx`。
+* **Worker 3D（R2 2K/4K WebP 素材管道与三视图跃迁）**：`src/lib/assets.ts`、`CosmicLoader.tsx`、`TransitionWarp.tsx`。
+* **Wave 3 Gate Agent**：接线至 `SceneRouter.tsx` 与 `page.tsx`；用 Playwright MCP 验证三视图跃迁与零 GLSL 报错；打标 `wave-3-pass`。
+
+---
+
+### Phase 4（Swarm Wave 4）：深链联动、性能兜底、安全头与双轨部署生产化（3 个 Worker）
+
+* **Worker 4A（双轨生产部署、安全响应头与可观测性）**：`Dockerfile`、`docker-compose.pg.yml`、`docker-compose.supabase.yml`、`Caddyfile`（含 HSTS/X-Frame-Options/CSP 等全套安全响应头）、`vercel.json`（含同等安全头）、`.github/workflows/deploy.yml`（不可变 SHA 镜像标签）、`scripts/backup-pg.sh`、`scripts/supabase-keepalive.sh`、`.env.example`（含 `NEXT_PUBLIC_CF_ANALYTICS_TOKEN`）、`docs/r2-cors.json`。
+* **Worker 4B（全局快捷键 `c c` 与 URL 深链同步）**：`src/hooks/useGlobalShortcuts.ts`、`src/app/page.tsx`（完善 `/?body=...&post=...` 双向同步与直达定位）。
+* **Worker 4C（性能分级、WebGL2 预检与显存审计）**：`src/hooks/usePerformanceTier.ts`、全项目 Three.js `.dispose()` 内存泄漏审计与桌面端无 WebGL2 温和降级提示横幅。
+* **Wave 4 终极门禁**：跑通全部自动化门禁、本地 `docker build`、`curl` 全链路冒烟、Playwright MCP 桌面/移动双视口巡检及 **8 项人工三视图视觉巡检清单**；打标 `wave-4-pass` 上线。
+
+---
+
+## 5. `agy cli` 可直接复制的完整驱动指令集
+
+### 5.1 Phase 0 指令（单 Agent 模式，不加 `/swarm`）
+
+```text
+请严格阅读 @AGENTS.md、@docs/cosmic_website_design_spec.md 与 @docs/development_plan.md，现在为 Cosmographia（宇宙纪实录）执行 Phase 0（工程底座、契约锁死、设备检测骨架与版本兼容实测）：
+
+1. 初始化 Next.js 16 (App Router + React 19 + TypeScript 5 + Tailwind CSS) 项目，package.json 名称设为 "cosmographia"，锁定全部核心依赖精确兼容版本并生成 lockfile。在 next.config.mjs 中启用 output: 'standalone'，禁止配置开放通配符 remotePatterns。
+2. 安装全部生产与测试依赖：three、@types/three、@react-three/fiber@^9、@react-three/drei@^10、@react-three/postprocessing、postprocessing、gsap、zustand@^5、framer-motion、lucide-react、fuse.js、prisma@^7、@prisma/client@^7、@prisma/adapter-pg、pg、@types/pg、zod、jose、@mozilla/readability、jsdom、@types/jsdom、turndown、@types/turndown、react-markdown、remark-gfm、@aws-sdk/client-s3、vitest（不安装 @playwright/test）。
+3. 实测兼容性：在 src/components/canvas/PostEffects.tsx 桩内真实引入 @react-three/postprocessing 的 <EffectComposer> 与 <Bloom>，确保与 R3F v9 / React 19 在 tsc 与 next build 下零冲突。
+4. 创建本地开发数据库 docker-compose.dev.yml（PostgreSQL 16 + pg_isready healthcheck）、prisma.config.ts、prisma/schema.prisma（严格包含设计文档 §5.1 全部字段与 Enum，client 输出至 src/generated/prisma）以及 prisma/seed.ts（插入 4 种内容类型样本与空白天体示例）。
+5. 创建核心契约与纯函数库：
+   - src/types/cosmic.ts（含 ViewMode、ContentType、DrawerMode、ContentStatus、ContentVisibility、ContentLanguage、CelestialNode、CosmicContent、CosmicIndexItem、ScraperResult）
+   - src/data/celestialCatalog.ts（完整录入 23 个天体，含轨道参数、银河分层坐标、RA/DEC、主类型、hitboxRadius、物理科普参数）
+   - src/lib/scale.ts、src/lib/orbits.ts、src/lib/astro.ts
+   - src/lib/deviceDetect.ts（纯函数：isMobileUserAgent、detectWebGL2Support、shouldForce3D）
+   - src/store/useCosmicStore.ts（Zustand 切片，含 transitionState、pendingFlyTo、simulationTime 等完整状态与 Action 签名）
+6. 创建跨阶段骨架与接口桩：
+   - src/proxy.ts（Next.js 16 服务端移动 UA 分流至 /archive 的初始骨架）
+   - src/lib/assets.ts、src/hooks/usePerformanceTier.ts、src/shaders/index.ts、src/components/canvas/SceneRouter.tsx
+   - src/app/page.tsx（含挂载前 detectWebGL2Support 预检与初始集成壳）
+   - src/app/layout.tsx（title: "Cosmographia · 宇宙纪实录"，支持可选 NEXT_PUBLIC_CF_ANALYTICS_TOKEN）、src/app/globals.css
+7. 配置 vitest.config.ts 与 tests/unit/math-and-device.spec.ts（测试 scale/orbits/astro/deviceDetect）。
+
+完成后执行 npx vitest run && npm run lint && npx tsc --noEmit && npm run build，确保全绿。
+```
+
+### 5.2 Phase 1 指令（开启 `/swarm` 并发波次 1：5 Worker）
+
+```text
+/swarm 请严格遵循 @AGENTS.md、@docs/cosmic_website_design_spec.md 及 Phase 0 已锁定的契约与接口桩并发执行 Phase 1。
+【严格约束】：严禁修改 package.json、prisma/schema.prisma、src/types/cosmic.ts、src/data/celestialCatalog.ts、src/store/useCosmicStore.ts、src/lib/scale.ts、src/lib/orbits.ts、src/lib/astro.ts、src/lib/deviceDetect.ts、src/proxy.ts 及 src/app/page.tsx。
+
+- Worker 1A（安全鉴权、健康探活、索引与 CRUD）：
+  专属文件：src/lib/prisma.ts、src/lib/auth.ts、src/lib/validation.ts、src/app/api/health/route.ts、src/app/api/auth/**、src/app/api/index/route.ts、src/app/api/admin/index/route.ts、src/app/api/contents/**、tests/unit/auth-and-validation.spec.ts
+  任务：Prisma 7 单例；GET /api/health 检测应用与 DB 连通性；auth.ts 实现 IP 限流与指数退避、timingSafeEqual 比对 ADMIN_SECRET_KEY、独立 JWT_SECRET 签发 HttpOnly+Secure+SameSite=Lax Cookie、写接口强制 CSRF Origin 校验；GET /api/index 仅返回 published 且非 admin_only；GET /api/admin/index 强制鉴权+private, no-store；CRUD 全量 Zod 校验，GET /api/contents 对匿名用户剥离 public_summary 正文，DELETE 执行软删除。补全 Vitest 单测。
+
+- Worker 1B（SSRF 防护抓取与魔数校验 R2 上传）：
+  专属文件：src/lib/scraper.ts、src/lib/upload.ts、src/app/api/scrape/route.ts、src/app/api/upload/route.ts、tests/unit/scraper-and-upload.spec.ts
+  任务：强鉴权+强制 CSRF 的 /api/scrape（主通道 Jina Reader 支持 JINA_API_KEY；降级直连前拦截非 http/https、DNS 解析拦截私有/回环/保留 IP、重定向 <=3、响应 <=5MB、超时 <=10s；剔除代码块与 URL 后计算中文占比判语种）；强鉴权+强制 CSRF 的 /api/upload（若未配置 R2 写入密钥返回 501；启用时必须校验文件头二进制 Magic Bytes 仅放行 PNG/JPEG/WebP/GIF 且严禁 SVG、体积 <=5MB 后直传 R2）。编写 SSRF、语种与魔数校验 Vitest 单测。
+
+- Worker 1C（3D 画布、太阳与行星主体）：请严格遵循 @.agents/skills/r3f-cosmic-engine/SKILL.md
+  专属文件：src/components/canvas/SceneCanvas.tsx、src/components/canvas/SolarSystem.tsx、src/components/canvas/CelestialBody.tsx
+  任务：搭建开启 logarithmicDepthBuffer: true 的 R3F 画布、斜向银河背景、webglcontextlost 2D 降级提示及 NODE_ENV=development 角落 WebGL 报错浮层；调用 scale.ts/orbits.ts/assets.ts 桩/shaders/index.ts 桩渲染太阳与八大行星/月球/ISS、土星环、hitboxRadius 放大隐形碰撞球、点亮/草稿琥珀虚线/未探索暗网格三态及双语极简悬浮标签。
+
+- Worker 1E（小行星带、柯伊伯带与双彗星）：请严格遵循 @.agents/skills/r3f-cosmic-engine/SKILL.md
+  专属文件：src/components/canvas/AsteroidBelt.tsx、src/components/canvas/Comet.tsx
+  任务：使用 InstancedMesh / Points 渲染火星-木星主小行星带与海王星外柯伊伯带微粒（数量随 usePerformanceTier 桩动态调节）；渲染哈雷彗星（冰蓝尾）与海尔-波普彗星（蓝+金白双尾），彗尾始终背向太阳并附加 hitboxRadius 放大碰撞球，确保卸载时 .dispose()。
+
+- Worker 1D（相机与地球升空演出）：请严格遵循 @.agents/skills/r3f-cosmic-engine/SKILL.md
+  专属文件：src/components/canvas/CameraRig.tsx、src/components/canvas/EarthSpawnOverlay.tsx
+  任务：实现地球出生点与 "C O S M O G R A P H I A" / "宇 宙 纪 实 录" / "PRESS ENTER TO ASCEND"；监听 Enter 触发 4.5s GSAP 升空曲线（支持 Enter/Space 跳过，prefers-reduced-motion 时 0.5s 柔和淡入）；调用 orbits.ts 实现点击天体平滑 Fly-to 并锁定左偏 1/3 处同步跟随公转。
+
+完成后汇总改动，等待 Gate Agent 接线验收。
+```
+
+### 5.3 Phase 2 指令（开启 `/swarm` 并发波次 2：5 Worker）
+
+```text
+/swarm 请严格遵循 @AGENTS.md、@docs/cosmic_website_design_spec.md 并发执行 Phase 2（全套 2D UI、移动端 /archive 分流与素材手册）。
+【严格约束】：严禁修改契约文件、Phase 1 文件与 src/app/page.tsx。
+
+- Worker 2A（主界面极简 HUD 与致谢）：请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
+  专属文件：src/components/hud/MainHud.tsx、src/components/hud/PlanetRail.tsx、src/components/hud/AstronomicalVoices.tsx、src/components/hud/ViewSwitcher.tsx、src/components/hud/CreditsModal.tsx
+  任务：实现左侧彩色圆点快选轴、左上角品牌与随机天文语录、顶部三段式视图切换器、右上角星图微标与右下角 Credits 致谢弹窗（Solar System Scope、NASA、ESA/JWST、HYG）。外层必须 pointer-events-none。
+
+- Worker 2B（右侧毛玻璃阅读面板）：请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
+  专属文件：src/components/drawer/InspectDrawer.tsx、src/components/drawer/ArticleView.tsx、src/components/drawer/ExternalView.tsx、src/components/drawer/RepoCardView.tsx、src/components/drawer/ToolLaunchpad.tsx、src/components/drawer/UnchartedCard.tsx
+  任务：支持 45%/75% 宽屏、临时隐藏赏星与多类型分 Tab；实现全部 5 种 DrawerMode：ArticleView 禁 rehype-raw 且支持 TOC/代码复制/灯箱/复制 /archive/[slug] 链接；ExternalView 展示来源与 fetched_at、图片强制 referrerPolicy="no-referrer"、严格执行 visibility 逻辑与英文三态切换；RepoCardView 按 subtype 区分并支持 Prompt 一键复制；ToolLaunchpad 3 列启动台；UnchartedCard 科普卡含管理员快捷新建入口。
+
+- Worker 2C（星图与全局检索）：请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
+  专属文件：src/components/starmap/StarMapModal.tsx、src/components/starmap/SearchSidebar.tsx、src/components/starmap/VectorStarMap.tsx
+  任务：85% 毛玻璃弹窗；左侧 Fuse.js 模糊检索（标题/摘要/标签/天体名）与类型/星域双排筛选；右侧三尺度 2D SVG 星图脉冲联动与跨视图跃迁；右下角保留极简管理员登录备用微标。
+
+- Worker 2D（管理员指挥官终端与双模式编辑器）：请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
+  专属文件：src/components/admin/AdminAuthModal.tsx、src/components/admin/CommanderConsole.tsx、src/components/admin/ContentEditor.tsx、src/components/admin/DualLangEditor.tsx
+  任务：实现 "ENTER COMMANDER KEY" 登录弹窗与 "COSMOGRAPHIA // COMMANDER CONSOLE" 全屏工作台；支持完整元数据（slug/subtype/visibility/pinned/手动语种/带计数天体选择器）；外链调用 /api/scrape；自研 React 19 零冲突双模式编辑器——纯中文（文章/中文外链/Prompt）为“左 Markdown 源码 + 右 react-markdown 实时预览”，英文外链为“左英文原文 + 右中文译文同步滚动对照（含预览切换）”；支持粘贴/拖拽图片调用 /api/upload（若返回 501 则静默隐藏上传入口）；保存后刷新索引实时点亮星球。
+
+- Worker 2E（proxy.ts 移动端分流、/archive SSR 与素材手册）：请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
+  专属文件：src/proxy.ts、src/app/archive/page.tsx、src/app/archive/[slug]/page.tsx、src/app/sitemap.ts、docs/ASSETS_GUIDE.md
+  任务：完善 src/proxy.ts 调用 deviceDetect.ts 拦截移动端访问 / 并 307 重定向至 /archive（带 post 参数精准跳转 /archive/<slug>，带 force3d=1 放行）；构建零 Three.js 依赖且无管理员入口的纯 SSR /archive 目录页与 /archive/[slug] 分享页（含 OG Meta、visibility 过滤与桌面端“在 3D 宇宙中定位”按钮）；实现 sitemap.ts；编写详尽的 docs/ASSETS_GUIDE.md（23 天体 2K/4K WebP 转码与 R2 上传路径清单）。
+
+完成后汇总改动，等待 Gate Agent 接线验收。
+```
+
+### 5.4 Phase 3 指令（开启 `/swarm` 并发波次 3：5 Worker）
+
+```text
+/swarm 请严格遵循 @AGENTS.md、@docs/cosmic_website_design_spec.md 与 @.agents/skills/r3f-cosmic-engine/SKILL.md 并发执行 Phase 3（银河系 3D、分层奇观、深空全天球、着色器与跃迁管道）。
+【严格约束】：严禁修改契约文件与未授权既有组件，通过接口桩接入。
+
+- Worker 3A（银河系 3D 棒旋粒子主体）：
+  专属文件：src/components/canvas/MilkyWayScene.tsx
+  任务：构建随 usePerformanceTier 动态调节数量（10万/5万/2万）的 GPU 粒子四旋臂棒旋星系 + 璀璨银核辉光 + 猎户臂“太阳系所在位置”动态定位标与返回太阳系快捷交互，卸载时 .dispose()。
+
+- Worker 3E（银河与河外 10 大分层深空奇观）：
+  专属文件：src/components/canvas/DeepSkyWonders.tsx
+  任务：按 celestialCatalog 的艺术化对数分层坐标渲染人马座 A*、猎户座大星云、船底座大星云、昴星团、创生之柱、蟹状星云脉冲星（严格限频 <= 3 Hz）、河外锚点 M87*、环状星云与螺旋星云，避免近邻星云扎堆，支持 hitboxRadius 点击聚焦联动阅读面板。
+
+- Worker 3B（深空全天球视图与星表预处理）：
+  专属文件：scripts/build-star-data.ts、src/data/constellations.ts、src/components/canvas/DeepSpaceSphere.tsx、src/components/hud/DeepSpaceHud.tsx
+  任务：编写离线星表预处理脚本并生成轻量真实色温星表与古典星座连线/艺术轮廓；基于 astro.ts 渲染 360° 全天球星空、银道面虚线、人马座方向“银河系中心 (Galactic Core)”脉冲高亮及“进入银河系 3D 视角”跃迁按钮；在 DeepSpaceHud 实现底部实时 RA/DEC/FOV/视星等栏与右侧 4 个图层开关。
+
+- Worker 3C（带 logdepthbuf 的 GLSL 着色器与 <Bloom> 后期）：
+  专属文件：src/shaders/index.ts、src/shaders/atmosphere.glsl.ts、src/shaders/sunCorona.glsl.ts、src/shaders/blackhole.glsl.ts、src/components/canvas/PostEffects.tsx
+  任务：实现地球昼夜灯光+菲涅尔大气散射、太阳日冕流动噪点、黑洞吸积盘与引力透镜着色器，所有自定义 ShaderMaterial 必须显式包含 logdepthbuf_pars / logdepthbuf 片段防深度穿透；完善 PostEffects.tsx（使用 <EffectComposer> + <Bloom>，严禁 UnrealBloomPass，low 档位关闭）。
+
+- Worker 3D（R2 2K/4K WebP 素材管道与三视图跃迁）：
+  专属文件：src/lib/assets.ts、src/components/hud/CosmicLoader.tsx、src/components/canvas/TransitionWarp.tsx
+  任务：完整实现 assets.ts（对接 NEXT_PUBLIC_R2_BASE_URL，支持 NEXT_PUBLIC_ASSETS_PROXY_URL 代理回退，crossOrigin='anonymous'，加载失败或未配置静默降级为高质量程序化材质）；实现 CosmicLoader；实现 TransitionWarp.tsx 消费 transitionState 与 pendingFlyTo 完成 0.8s 星光跃迁。
+
+完成后汇总改动，等待 Gate Agent 接线验收。
+```
+
+### 5.5 Phase 4 指令（开启 `/swarm` 并发波次 4：3 Worker）
+
+```text
+/swarm 请严格遵循 @AGENTS.md、@docs/cosmic_website_design_spec.md 并发执行 Phase 4（双轨生产部署、安全头、快捷键深链与性能兜底）。
+
+- Worker 4A（双轨生产部署、安全响应头与可观测性）：
+  专属文件：Dockerfile、docker-compose.pg.yml、docker-compose.supabase.yml、Caddyfile、vercel.json、.github/workflows/deploy.yml、scripts/backup-pg.sh、scripts/supabase-keepalive.sh、.env.example、docs/r2-cors.json
+  任务：落地设计文档 §7 全部配置：1) 适配 Prisma 7 + Next 16 standalone 的多阶段 Dockerfile（启动执行 migrate deploy）；2) 方案 B（cosmographia-caddy/web/db，PG 16 healthcheck + backup-pg.sh）；3) 方案 C（美西 VPS + Supabase 美西区 + supabase-keepalive.sh 探测 /api/health）；4) 方案 A（vercel.json）；5) Caddyfile 与 vercel.json 强制配置 HSTS、X-Frame-Options、X-Content-Type-Options、Referrer-Policy 及放行 R2/blob:/data: 的 CSP；6) CI/CD 使用不可变 commit SHA 镜像标签推送 GHCR；7) 完整 .env.example（含 NEXT_PUBLIC_CF_ANALYTICS_TOKEN）与 docs/r2-cors.json。
+
+- Worker 4B（全局快捷键 c c 与 URL 深链同步）：请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
+  专属文件：src/hooks/useGlobalShortcuts.ts、src/app/page.tsx
+  任务：实现全局快捷键调度：支持任意非输入态 600ms 内连按 c c 呼出管理员登录/工作台，支持 Enter、Space、M、Cmd/Ctrl+K、Esc，严格屏蔽 input/textarea/select/contentEditable 焦点误触发；在 page.tsx 完善 /?body=mars&post=slug 深链解析与状态双向同步。
+
+- Worker 4C（性能分级、WebGL2 预检与显存审计）：请严格遵循 @.agents/skills/r3f-cosmic-engine/SKILL.md
+  专属文件：src/hooks/usePerformanceTier.ts
+  任务：实现显卡/视口性能自动分级 Hook（high/medium/low）并联动 detectWebGL2Support() 完成桌面端无 WebGL2 温和降级提示；全面排查 Three.js 几何体/材质/纹理 .dispose() 防内存泄漏，确保所有 Draco 解码器指向本地自托管路径而非境外 CDN。
+
+完成后交由 Gate Agent 执行终极门禁与视觉巡检。
+```
+
+### 5.6 每轮波次后通用“门禁接线与验收”指令（单 Agent 模式）
+
+```text
+请严格激活并遵循 @.agents/skills/swarm-wave-gate/SKILL.md 执行本波次（Wave X）的集成接线与门禁验收：
+1. 核查 git status 与 git diff，确认无越权修改 Phase 0 契约文件；
+2. 将本波次新产出的组件/视图按设计文档接线至 src/app/page.tsx 或 src/components/canvas/SceneRouter.tsx；
+3. 依次运行 npx prisma generate、npx vitest run、npm run lint、npx tsc --noEmit、npm run build，逐一修复所有报错；
+4. 执行本波次对应的 curl 接口/安全/移动 UA 冒烟测试，并调用已挂载的 Playwright MCP 实地巡检页面渲染与控制台零报错；
+5. 输出标准门禁验收报告（Wave 3/4 附带 8 项人工三视图视觉巡检清单），并给出 git tag -a wave-X-pass 命令。
+```

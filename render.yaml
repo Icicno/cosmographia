@@ -1,0 +1,53 @@
+# Render Blueprint for Cosmographia (Initial Dev/Staging Hosting)
+# Docs: https://render.com/docs/blueprint-spec
+# Pair with Supabase PostgreSQL in US West (Oregon / us-west-1) for low latency.
+
+services:
+  - type: web
+    name: cosmographia
+    runtime: node
+    region: oregon
+    plan: free
+    branch: main
+    autoDeploy: true
+    # Compatible with Next.js `output: 'standalone'` + Prisma 7 migrations.
+    buildCommand: >-
+      npm ci &&
+      npx prisma generate &&
+      npx prisma migrate deploy &&
+      npm run build &&
+      cp -r .next/static .next/standalone/.next/static &&
+      (test -d public && cp -r public .next/standalone/public || true)
+    startCommand: HOSTNAME=0.0.0.0 node .next/standalone/server.js
+    # Note: `/api/health` is implemented in Phase 1 (or via a Phase 0 stub).
+    # Before `/api/health` exists, Render health check can temporarily use `/`.
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: ADMIN_SECRET_KEY
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: JINA_API_KEY
+        sync: false
+      - key: NEXT_PUBLIC_R2_BASE_URL
+        sync: false
+      - key: NEXT_PUBLIC_ASSETS_PROXY_URL
+        sync: false
+      - key: NEXT_PUBLIC_CF_ANALYTICS_TOKEN
+        sync: false
+      - key: R2_ENDPOINT
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_BUCKET_NAME
+        value: cosmographia-assets
