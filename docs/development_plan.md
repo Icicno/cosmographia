@@ -26,7 +26,7 @@
 
 | 时间节点 | 人工任务 | 说明 |
 | :--- | :--- | :--- |
-| **Phase 0 启动前** | 准备本地 Docker Desktop、配置 `agy cli` 挂载 Playwright MCP（开启 GPU/有头模式）及美西 VPS | 本地用于跑 `docker-compose.dev.yml`；Playwright MCP 用于每轮门禁视觉与控制台自检；美西 VPS 用于早期骨架验通。 |
+| **Phase 0 启动前** | 配置 `agy cli` 挂载 Playwright MCP（开启 GPU/有头模式）及云端 Supabase PostgreSQL（本地 `.env` 已配置） | 本地不安装 Docker / PG 16，开发期直连 Supabase PostgreSQL；Playwright MCP 用于每轮门禁视觉与控制台自检；Docker 与 VPS 部署延后至核心功能完成后统一验证。 |
 | **Phase 1 期间** | 配置 Cloudflare R2（桶名 `cosmographia-assets`）并绑定自定义域名 | 应用 `docs/r2-cors.json`；如采用方案 C，在 Supabase **美西区域**建库并获取 `DATABASE_URL` 与 `DIRECT_URL`。 |
 | **Phase 2 期间** | 按 Worker 2E 提前产出的 `docs/ASSETS_GUIDE.md` 下载并转码 2K/4K WebP 贴图上传至 R2 | 提前一阶段准备素材，保证进入 Phase 3 时即可看到真实高清星球与星云。 |
 | **Phase 4 期间** | 配置 GitHub Secrets（GHCR / VPS SSH）、域名解析、外部 `/api/health` 监控与可选 CF Analytics | 完成 8 项人工三视图视觉巡检并正式上线方案 B 或方案 C。 |
@@ -47,7 +47,7 @@ cosmographia/
 │   ├── migrations/                       # [Phase 0 初始化] Prisma 迁移文件
 │   └── seed.ts                           # [Phase 0 锁定] 本地开发种子数据（覆盖 4 类+空白）
 ├── prisma.config.ts                      # [Phase 0 锁定] Prisma 7 配置文件
-├── docker-compose.dev.yml                # [Phase 0 锁定] 本地开发 PostgreSQL 16 容器
+├── docker-compose.dev.yml                # [可选，当前决策跳过本地 Docker/PG，开发期直连 Supabase]
 ├── scripts/
 │   ├── build-star-data.ts                # [Worker 3B] HYG 恒星子集与星座数据预处理脚本
 │   ├── backup-pg.sh                      # [Worker 4A] 方案 B pg_dump + rclone 异地备份脚本
@@ -124,11 +124,11 @@ cosmographia/
 * **核心交付**：
   1. 初始化 Next.js 16 + React 19 + TypeScript 5 + Tailwind CSS，锁定全部核心依赖精确兼容版本并生成 lockfile；`next.config.mjs` 开启 `output: 'standalone'`（不配置开放通配符 `remotePatterns`）。
   2. 安装全部生产与 Vitest 依赖（**不安装 `@playwright/test`**）；在 `PostEffects.tsx` 桩内实测导入 `@react-three/postprocessing` 的 `<EffectComposer>` 与 `<Bloom>`，通过 `tsc` 与 `next build` 验证 R3F v9 / React 19 零版本冲突。
-  3. 搭建 `docker-compose.dev.yml`（本地 PG 16 + `pg_isready` healthcheck），编写完整 `prisma/schema.prisma`、`prisma.config.ts`、`prisma/seed.ts`，执行首次 `migrate dev` 与 `seed`。
+  3. 跳过本地 Docker/PG 容器搭建，直接使用本地 `.env` 已配置的 Supabase PostgreSQL（`DATABASE_URL` 连接池 + `DIRECT_URL` 直连）；编写完整 `prisma/schema.prisma`、`prisma.config.ts`、`prisma/seed.ts`，执行首次 `migrate dev` 与 `seed`。
   4. 锁定全部核心契约与纯函数库：`src/types/cosmic.ts`、`src/data/celestialCatalog.ts`（含 `hitboxRadius`）、`src/lib/scale.ts`、`src/lib/orbits.ts`、`src/lib/astro.ts`、`src/lib/deviceDetect.ts`（服务端 UA 判定 + 客户端 WebGL2 特征检测 + `force3d` 覆盖参数）。
   5. 锁定 `src/store/useCosmicStore.ts`、Next 16 `src/proxy.ts` 骨架以及全部跨阶段接口桩：`assets.ts`、`usePerformanceTier.ts`、`shaders/index.ts`、`PostEffects.tsx`、`SceneRouter.tsx`、`page.tsx`（含挂载前 WebGL2 特征嗅探逻辑）。
   6. 编写 `tests/unit/math-and-device.spec.ts` 验证 `scale.ts`/`orbits.ts`/`astro.ts`/`deviceDetect.ts`。
-* **Phase 0 门禁**：`npx vitest run && npm run lint && npx tsc --noEmit && npm run build` 全绿，本地 PG 种子数据就绪；打标 `wave-0-pass`。
+* **Phase 0 门禁**：`npx vitest run && npm run lint && npx tsc --noEmit && npm run build` 全绿，Supabase PostgreSQL 迁移与种子数据就绪；打标 `wave-0-pass`。
 
 ---
 
@@ -170,7 +170,7 @@ cosmographia/
 * **Worker 4A（双轨生产部署、安全响应头与可观测性）**：`Dockerfile`、`docker-compose.pg.yml`、`docker-compose.supabase.yml`、`Caddyfile`（含 HSTS/X-Frame-Options/CSP 等全套安全响应头）、`vercel.json`（含同等安全头）、`.github/workflows/deploy.yml`（不可变 SHA 镜像标签）、`scripts/backup-pg.sh`、`scripts/supabase-keepalive.sh`、`.env.example`（含 `NEXT_PUBLIC_CF_ANALYTICS_TOKEN`）、`docs/r2-cors.json`。
 * **Worker 4B（全局快捷键 `c c` 与 URL 深链同步）**：`src/hooks/useGlobalShortcuts.ts`、`src/app/page.tsx`（完善 `/?body=...&post=...` 双向同步与直达定位）。
 * **Worker 4C（性能分级、WebGL2 预检与显存审计）**：`src/hooks/usePerformanceTier.ts`、全项目 Three.js `.dispose()` 内存泄漏审计与桌面端无 WebGL2 温和降级提示横幅。
-* **Wave 4 终极门禁**：跑通全部自动化门禁、本地 `docker build`、`curl` 全链路冒烟、Playwright MCP 桌面/移动双视口巡检及 **8 项人工三视图视觉巡检清单**；打标 `wave-4-pass` 上线。
+* **Wave 4 终极门禁**：跑通全部自动化门禁、配置文件静态一致性校验、`curl` 全链路冒烟、Playwright MCP 桌面/移动双视口巡检及 **8 项人工三视图视觉巡检清单**（本地不装 Docker，跳过本地 `docker build`，核心功能完成后统一部署至 VPS 验证 Docker 构建与运行）；打标 `wave-4-pass`。
 
 ---
 
@@ -181,10 +181,10 @@ cosmographia/
 ```text
 请严格阅读 @AGENTS.md、@docs/cosmic_website_design_spec.md 与 @docs/development_plan.md，现在为 Cosmographia（宇宙纪实录）执行 Phase 0（工程底座、契约锁死、设备检测骨架与版本兼容实测）：
 
-1. 初始化 Next.js 16 (App Router + React 19 + TypeScript 5 + Tailwind CSS) 项目，package.json 名称设为 "cosmographia"，锁定全部核心依赖精确兼容版本并生成 lockfile。在 next.config.mjs 中启用 output: 'standalone'，禁止配置开放通配符 remotePatterns。
+1. 初始化 Next.js 16 (App Router + React 19 + TypeScript 5 + Tailwind CSS) 项目，package.json 名称设为 "cosmographia"，锁定全部核心依赖精确兼容版本并生成 lockfile。在 next.config.mjs 中启用 output: 'standalone'，禁止配置开放通配符 remotePatterns。保留仓库已有的 .gitignore 与 .env.example（不要覆盖其中的敏感文件忽略规则，严禁读取或打印本地 .env）。
 2. 安装全部生产与测试依赖：three、@types/three、@react-three/fiber@^9、@react-three/drei@^10、@react-three/postprocessing、postprocessing、gsap、zustand@^5、framer-motion、lucide-react、fuse.js、prisma@^7、@prisma/client@^7、@prisma/adapter-pg、pg、@types/pg、zod、jose、@mozilla/readability、jsdom、@types/jsdom、turndown、@types/turndown、react-markdown、remark-gfm、@aws-sdk/client-s3、vitest（不安装 @playwright/test）。
 3. 实测兼容性：在 src/components/canvas/PostEffects.tsx 桩内真实引入 @react-three/postprocessing 的 <EffectComposer> 与 <Bloom>，确保与 R3F v9 / React 19 在 tsc 与 next build 下零冲突。
-4. 创建本地开发数据库 docker-compose.dev.yml（PostgreSQL 16 + pg_isready healthcheck）、prisma.config.ts、prisma/schema.prisma（严格包含设计文档 §5.1 全部字段与 Enum，client 输出至 src/generated/prisma）以及 prisma/seed.ts（插入 4 种内容类型样本与空白天体示例）。
+4. 数据库采用本地 .env 已配置的 Supabase PostgreSQL（本机不安装/启动 Docker 与本地 PG 16，跳过 docker-compose.dev.yml）：创建 prisma.config.ts（配置 DATABASE_URL 与 DIRECT_URL）、prisma/schema.prisma（严格包含设计文档 §5.1 全部字段与 Enum，client 输出至 src/generated/prisma）以及 prisma/seed.ts（插入 4 种内容类型样本与空白天体示例），直接对 Supabase 执行首次 npx prisma migrate dev 与种子数据写入。
 5. 创建核心契约与纯函数库：
    - src/types/cosmic.ts（含 ViewMode、ContentType、DrawerMode、ContentStatus、ContentVisibility、ContentLanguage、CelestialNode、CosmicContent、CosmicIndexItem、ScraperResult）
    - src/data/celestialCatalog.ts（完整录入 23 个天体，含轨道参数、银河分层坐标、RA/DEC、主类型、hitboxRadius、物理科普参数）
@@ -209,7 +209,7 @@ cosmographia/
 
 - Worker 1A（安全鉴权、健康探活、索引与 CRUD）：
   专属文件：src/lib/prisma.ts、src/lib/auth.ts、src/lib/validation.ts、src/app/api/health/route.ts、src/app/api/auth/**、src/app/api/index/route.ts、src/app/api/admin/index/route.ts、src/app/api/contents/**、tests/unit/auth-and-validation.spec.ts
-  任务：Prisma 7 单例；GET /api/health 检测应用与 DB 连通性；auth.ts 实现 IP 限流与指数退避、timingSafeEqual 比对 ADMIN_SECRET_KEY、独立 JWT_SECRET 签发 HttpOnly+Secure+SameSite=Lax Cookie、写接口强制 CSRF Origin 校验；GET /api/index 仅返回 published 且非 admin_only；GET /api/admin/index 强制鉴权+private, no-store；CRUD 全量 Zod 校验，GET /api/contents 对匿名用户剥离 public_summary 正文，DELETE 执行软删除。补全 Vitest 单测。
+  任务：Prisma 7 单例（通过 @prisma/adapter-pg + pg 接入本地 .env 配置的 Supabase PostgreSQL 连接池 DATABASE_URL）；GET /api/health 检测应用与 DB 连通性；auth.ts 实现 IP 限流与指数退避、timingSafeEqual 比对 ADMIN_SECRET_KEY、独立 JWT_SECRET 签发 HttpOnly+Secure+SameSite=Lax Cookie、写接口强制 CSRF Origin 校验；GET /api/index 仅返回 published 且非 admin_only；GET /api/admin/index 强制鉴权+private, no-store；CRUD 全量 Zod 校验，GET /api/contents 对匿名用户剥离 public_summary 正文，DELETE 执行软删除。补全 Vitest 单测。
 
 - Worker 1B（SSRF 防护抓取与魔数校验 R2 上传）：
   专属文件：src/lib/scraper.ts、src/lib/upload.ts、src/app/api/scrape/route.ts、src/app/api/upload/route.ts、tests/unit/scraper-and-upload.spec.ts
@@ -295,7 +295,7 @@ cosmographia/
 
 - Worker 4A（双轨生产部署、安全响应头与可观测性）：
   专属文件：Dockerfile、docker-compose.pg.yml、docker-compose.supabase.yml、Caddyfile、vercel.json、.github/workflows/deploy.yml、scripts/backup-pg.sh、scripts/supabase-keepalive.sh、.env.example、docs/r2-cors.json
-  任务：落地设计文档 §7 全部配置：1) 适配 Prisma 7 + Next 16 standalone 的多阶段 Dockerfile（启动执行 migrate deploy）；2) 方案 B（cosmographia-caddy/web/db，PG 16 healthcheck + backup-pg.sh）；3) 方案 C（美西 VPS + Supabase 美西区 + supabase-keepalive.sh 探测 /api/health）；4) 方案 A（vercel.json）；5) Caddyfile 与 vercel.json 强制配置 HSTS、X-Frame-Options、X-Content-Type-Options、Referrer-Policy 及放行 R2/blob:/data: 的 CSP；6) CI/CD 使用不可变 commit SHA 镜像标签推送 GHCR；7) 完整 .env.example（含 NEXT_PUBLIC_CF_ANALYTICS_TOKEN）与 docs/r2-cors.json。
+  任务：落地设计文档 §7 全部配置：1) 适配 Prisma 7 + Next 16 standalone 的多阶段 Dockerfile（启动执行 migrate deploy）；2) 方案 B（cosmographia-caddy/web/db，PG 16 healthcheck + backup-pg.sh）；3) 方案 C（美西 VPS + Supabase 美西区 + supabase-keepalive.sh 探测 /api/health）；4) 方案 A（vercel.json）；5) Caddyfile 与 vercel.json 强制配置 HSTS、X-Frame-Options、X-Content-Type-Options、Referrer-Policy 及放行 R2/blob:/data: 的 CSP；6) CI/CD 使用不可变 commit SHA 镜像标签推送 GHCR；7) 核对并补齐现有 .env.example（含 NEXT_PUBLIC_CF_ANALYTICS_TOKEN 与 Supabase 变量说明）及 docs/r2-cors.json。本机不安装 Docker，仅产齐并静态校验上述配置，容器构建（docker build）与编排验证留待上 VPS 执行。
 
 - Worker 4B（全局快捷键 c c 与 URL 深链同步）：请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
   专属文件：src/hooks/useGlobalShortcuts.ts、src/app/page.tsx
@@ -315,6 +315,6 @@ cosmographia/
 1. 核查 git status 与 git diff，确认无越权修改 Phase 0 契约文件；
 2. 将本波次新产出的组件/视图按设计文档接线至 src/app/page.tsx 或 src/components/canvas/SceneRouter.tsx；
 3. 依次运行 npx prisma generate、npx vitest run、npm run lint、npx tsc --noEmit、npm run build，逐一修复所有报错；
-4. 执行本波次对应的 curl 接口/安全/移动 UA 冒烟测试，并调用已挂载的 Playwright MCP 实地巡检页面渲染与控制台零报错；
+4. 全程基于本地服务（http://localhost:3000）+ Supabase PostgreSQL 执行本波次对应的 curl 接口/安全/移动 UA 冒烟测试，并调用已挂载的 Playwright MCP 实地巡检页面渲染与控制台零报错（Wave 4 本地跳过 docker build，仅静态核验 Dockerfile/compose/Caddyfile/安全头与 .env.example 一致性，容器构建与运行统一留待 VPS 验证）；
 5. 输出标准门禁验收报告（Wave 3/4 附带 8 项人工三视图视觉巡检清单），并给出 git tag -a wave-X-pass 命令。
 ```
