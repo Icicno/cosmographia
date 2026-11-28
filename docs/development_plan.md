@@ -205,19 +205,21 @@ cosmographia/
 
 ```text
 /swarm 请严格遵循 @AGENTS.md、@docs/cosmic_website_design_spec.md 及 Phase 0 已锁定的契约与接口桩并发执行 Phase 1。
-【严格约束】：严禁修改 package.json、prisma/schema.prisma、src/types/cosmic.ts、src/data/celestialCatalog.ts、src/store/useCosmicStore.ts、src/lib/scale.ts、src/lib/orbits.ts、src/lib/astro.ts、src/lib/deviceDetect.ts、src/proxy.ts 及 src/app/page.tsx。
+【严格约束】：
+- 严禁修改 package.json、package-lock.json、next.config.mjs（含 turbopackPluginRuntimeStrategy: 'workerThreads'）、prisma.config.ts、prisma/schema.prisma、src/types/cosmic.ts、src/data/celestialCatalog.ts、src/store/useCosmicStore.ts、src/lib/scale.ts、src/lib/orbits.ts、src/lib/astro.ts、src/lib/deviceDetect.ts、src/proxy.ts 及 src/app/page.tsx。
+- 项目已锁定 Prisma 7.10.1（客户端从 @/generated/prisma/client 导入，模型与 DTO 统一为 snake_case）、Zod v4（4.6.7，错误读取 error.issues）、Three.js 0.187（统一 THREE.SRGBColorSpace，不新增 THREE.Clock）、eslint-plugin-react-hooks v7（禁止在 useEffect 体内同步 setState）。
 
 - Worker 1A（安全鉴权、健康探活、索引与 CRUD）：
   专属文件：src/lib/prisma.ts、src/lib/auth.ts、src/lib/validation.ts、src/app/api/health/route.ts、src/app/api/auth/**、src/app/api/index/route.ts、src/app/api/admin/index/route.ts、src/app/api/contents/**、tests/unit/auth-and-validation.spec.ts
-  任务：Prisma 7 单例（通过 @prisma/adapter-pg + pg 接入本地 .env 配置的 Supabase PostgreSQL 连接池 DATABASE_URL）；GET /api/health 检测应用与 DB 连通性；auth.ts 实现 IP 限流与指数退避、timingSafeEqual 比对 ADMIN_SECRET_KEY、独立 JWT_SECRET 签发 HttpOnly+Secure+SameSite=Lax Cookie、写接口强制 CSRF Origin 校验；GET /api/index 仅返回 published 且非 admin_only；GET /api/admin/index 强制鉴权+private, no-store；CRUD 全量 Zod 校验，GET /api/contents 对匿名用户剥离 public_summary 正文，DELETE 执行软删除。补全 Vitest 单测。
+  任务：Prisma 7 单例（从 @/generated/prisma/client 导入 PrismaClient，通过 @prisma/adapter-pg + pg 接入 .env 的 DATABASE_URL，并对仅含 sslmode=require 的连接串复用 prisma/seed.ts 的 uselibpqcompat=true 规范化逻辑防 P1011）；GET /api/health 检测应用与 DB 连通性；auth.ts 实现 IP 限流与指数退避、timingSafeEqual 比对 ADMIN_SECRET_KEY、独立 JWT_SECRET 签发 HttpOnly+Secure+SameSite=Lax Cookie、写接口强制 CSRF Origin 校验；GET /api/index 仅返回 published 且非 admin_only；GET /api/admin/index 强制鉴权+private, no-store；CRUD 全量 Zod v4 校验（对齐 snake_case 字段），GET /api/contents 对匿名用户剥离 public_summary 正文，DELETE 执行软删除。补全 Vitest 单测。
 
 - Worker 1B（SSRF 防护抓取与魔数校验 R2 上传）：
   专属文件：src/lib/scraper.ts、src/lib/upload.ts、src/app/api/scrape/route.ts、src/app/api/upload/route.ts、tests/unit/scraper-and-upload.spec.ts
-  任务：强鉴权+强制 CSRF 的 /api/scrape（主通道 Jina Reader 支持 JINA_API_KEY；降级直连前拦截非 http/https、DNS 解析拦截私有/回环/保留 IP、重定向 <=3、响应 <=5MB、超时 <=10s；剔除代码块与 URL 后计算中文占比判语种）；强鉴权+强制 CSRF 的 /api/upload（若未配置 R2 写入密钥返回 501；启用时必须校验文件头二进制 Magic Bytes 仅放行 PNG/JPEG/WebP/GIF 且严禁 SVG、体积 <=5MB 后直传 R2）。编写 SSRF、语种与魔数校验 Vitest 单测。
+  任务：强鉴权+强制 CSRF 的 /api/scrape（Zod v4 校验；主通道 Jina Reader 支持 JINA_API_KEY；降级直连前拦截非 http/https、DNS 解析拦截私有/回环/保留 IP、重定向 <=3、响应 <=5MB、超时 <=10s；剔除代码块与 URL 后计算中文占比判语种）；强鉴权+强制 CSRF 的 /api/upload（若未配置 R2 写入密钥返回 501；启用时必须校验文件头二进制 Magic Bytes 仅放行 PNG/JPEG/WebP/GIF 且严禁 SVG、体积 <=5MB 后直传 R2）。编写 SSRF、语种与魔数校验 Vitest 单测。
 
 - Worker 1C（3D 画布、太阳与行星主体）：请严格遵循 @.agents/skills/r3f-cosmic-engine/SKILL.md
   专属文件：src/components/canvas/SceneCanvas.tsx、src/components/canvas/SolarSystem.tsx、src/components/canvas/CelestialBody.tsx
-  任务：搭建开启 logarithmicDepthBuffer: true 的 R3F 画布、斜向银河背景、webglcontextlost 2D 降级提示及 NODE_ENV=development 角落 WebGL 报错浮层；调用 scale.ts/orbits.ts/assets.ts 桩/shaders/index.ts 桩渲染太阳与八大行星/月球/ISS、土星环、hitboxRadius 放大隐形碰撞球、点亮/草稿琥珀虚线/未探索暗网格三态及双语极简悬浮标签。
+  任务：搭建开启 logarithmicDepthBuffer: true 的 R3F 画布、斜向银河背景、webglcontextlost 2D 降级提示及 NODE_ENV=development 角落 WebGL 报错浮层；调用 scale.ts/orbits.ts/assets.ts 桩/shaders/index.ts 桩渲染太阳与八大行星/月球/ISS、土星环、hitboxRadius 放大隐形碰撞球、点亮/草稿琥珀虚线/未探索暗网格三态及双语极简悬浮标签（Three.js 0.187 统一使用 SRGBColorSpace，避免在 useEffect 内同步 setState）。
 
 - Worker 1E（小行星带、柯伊伯带与双彗星）：请严格遵循 @.agents/skills/r3f-cosmic-engine/SKILL.md
   专属文件：src/components/canvas/AsteroidBelt.tsx、src/components/canvas/Comet.tsx
@@ -227,14 +229,17 @@ cosmographia/
   专属文件：src/components/canvas/CameraRig.tsx、src/components/canvas/EarthSpawnOverlay.tsx
   任务：实现地球出生点与 "C O S M O G R A P H I A" / "宇 宙 纪 实 录" / "PRESS ENTER TO ASCEND"；监听 Enter 触发 4.5s GSAP 升空曲线（支持 Enter/Space 跳过，prefers-reduced-motion 时 0.5s 柔和淡入）；调用 orbits.ts 实现点击天体平滑 Fly-to 并锁定左偏 1/3 处同步跟随公转。
 
-完成后汇总改动，等待 Gate Agent 接线验收。
+完成后汇总改动，等待 Gate Agent 接线验收（Wave 1 Gate 需在 page.tsx 用 SceneCanvas 替换 Phase 0 的 DynamicPhase0CanvasHost，并清理 SceneRouter.tsx 中的 Phase0CanvasHost 与 solar 占位球）。
 ```
 
 ### 5.3 Phase 2 指令（开启 `/swarm` 并发波次 2：5 Worker）
 
 ```text
 /swarm 请严格遵循 @AGENTS.md、@docs/cosmic_website_design_spec.md 并发执行 Phase 2（全套 2D UI、移动端 /archive 分流与素材手册）。
-【严格约束】：严禁修改契约文件、Phase 1 文件与 src/app/page.tsx。
+【严格约束】：
+- 严禁修改 Phase 0 契约文件（含 next.config.mjs、prisma.config.ts）、Phase 1 文件与 src/app/page.tsx。
+- 涉及后端请求的 Worker（2A–2D）开始编码前必须先读取 Phase 1 已落地的 src/app/api/** 路由实际返回结构（字段统一为 snake_case），严禁凭空猜测响应包装格式。
+- 遵循 eslint-plugin-react-hooks v7 严格规则，避免在 useEffect 体内同步调用 setState（客户端环境嗅探优先 useSyncExternalStore，状态更新放事件或异步回调中）。
 
 - Worker 2A（主界面极简 HUD 与致谢）：请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
   专属文件：src/components/hud/MainHud.tsx、src/components/hud/PlanetRail.tsx、src/components/hud/AstronomicalVoices.tsx、src/components/hud/ViewSwitcher.tsx、src/components/hud/CreditsModal.tsx
@@ -254,7 +259,7 @@ cosmographia/
 
 - Worker 2E（proxy.ts 移动端分流、/archive SSR 与素材手册）：请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
   专属文件：src/proxy.ts、src/app/archive/page.tsx、src/app/archive/[slug]/page.tsx、src/app/sitemap.ts、docs/ASSETS_GUIDE.md
-  任务：完善 src/proxy.ts 调用 deviceDetect.ts 拦截移动端访问 / 并 307 重定向至 /archive（带 post 参数精准跳转 /archive/<slug>，带 force3d=1 放行）；构建零 Three.js 依赖且无管理员入口的纯 SSR /archive 目录页与 /archive/[slug] 分享页（含 OG Meta、visibility 过滤与桌面端“在 3D 宇宙中定位”按钮）；实现 sitemap.ts；编写详尽的 docs/ASSETS_GUIDE.md（23 天体 2K/4K WebP 转码与 R2 上传路径清单）。
+  任务：基于 Phase 0 已就绪的 src/proxy.ts（resolveMobileArchiveRedirect 骨架）核查并补全边界处理（拦截移动端访问 / 并 307 重定向至 /archive，带 post 参数精准跳转 /archive/<slug>，带 force3d=1 放行，防循环重定向）；通过 @/lib/prisma 构建零 Three.js 依赖且无管理员入口的纯 SSR /archive 目录页与 /archive/[slug] 分享页（严格过滤 deleted_at/draft/admin_only、剥离 public_summary 正文，含 OG Meta 与桌面端“在 3D 宇宙中定位”按钮）；实现 sitemap.ts；编写详尽的 docs/ASSETS_GUIDE.md（23 天体 2K/4K WebP 转码与 R2 上传路径清单）。
 
 完成后汇总改动，等待 Gate Agent 接线验收。
 ```
@@ -263,7 +268,10 @@ cosmographia/
 
 ```text
 /swarm 请严格遵循 @AGENTS.md、@docs/cosmic_website_design_spec.md 与 @.agents/skills/r3f-cosmic-engine/SKILL.md 并发执行 Phase 3（银河系 3D、分层奇观、深空全天球、着色器与跃迁管道）。
-【严格约束】：严禁修改契约文件与未授权既有组件，通过接口桩接入。
+【严格约束】：
+- 严禁修改 Phase 0 契约文件（含 next.config.mjs）与未授权既有组件，通过接口桩接入。
+- 升级 Phase 0 接口桩（src/shaders/index.ts、src/components/canvas/PostEffects.tsx、src/lib/assets.ts）时必须保持向后兼容既有导出函数名与默认参数签名，严禁破坏 Phase 1 已接线调用。
+- 遵循 Three.js 0.187 规范（使用 THREE.SRGBColorSpace，不新增 THREE.Clock）及 eslint-plugin-react-hooks v7（禁止在 useEffect 体内同步 setState）。
 
 - Worker 3A（银河系 3D 棒旋粒子主体）：
   专属文件：src/components/canvas/MilkyWayScene.tsx
@@ -279,11 +287,11 @@ cosmographia/
 
 - Worker 3C（带 logdepthbuf 的 GLSL 着色器与 <Bloom> 后期）：
   专属文件：src/shaders/index.ts、src/shaders/atmosphere.glsl.ts、src/shaders/sunCorona.glsl.ts、src/shaders/blackhole.glsl.ts、src/components/canvas/PostEffects.tsx
-  任务：实现地球昼夜灯光+菲涅尔大气散射、太阳日冕流动噪点、黑洞吸积盘与引力透镜着色器，所有自定义 ShaderMaterial 必须显式包含 logdepthbuf_pars / logdepthbuf 片段防深度穿透；完善 PostEffects.tsx（使用 <EffectComposer> + <Bloom>，严禁 UnrealBloomPass，low 档位关闭）。
+  任务：在向后兼容 Phase 0 导出签名的前提下，实现地球昼夜灯光+菲涅尔大气散射、太阳日冕流动噪点、黑洞吸积盘与引力透镜着色器，所有自定义 ShaderMaterial 必须显式包含 logdepthbuf_pars / logdepthbuf 片段防深度穿透；完善 PostEffects.tsx（使用 <EffectComposer> + <Bloom>，严禁 UnrealBloomPass，low 档位关闭）。
 
 - Worker 3D（R2 2K/4K WebP 素材管道与三视图跃迁）：
   专属文件：src/lib/assets.ts、src/components/hud/CosmicLoader.tsx、src/components/canvas/TransitionWarp.tsx
-  任务：完整实现 assets.ts（对接 NEXT_PUBLIC_R2_BASE_URL，支持 NEXT_PUBLIC_ASSETS_PROXY_URL 代理回退，crossOrigin='anonymous'，加载失败或未配置静默降级为高质量程序化材质）；实现 CosmicLoader；实现 TransitionWarp.tsx 消费 transitionState 与 pendingFlyTo 完成 0.8s 星光跃迁。
+  任务：在向后兼容 Phase 0 导出签名的前提下，完整实现 assets.ts（对接 NEXT_PUBLIC_R2_BASE_URL，支持 NEXT_PUBLIC_ASSETS_PROXY_URL 代理回退，crossOrigin='anonymous'，使用 THREE.SRGBColorSpace，加载失败或未配置静默降级为高质量程序化材质）；实现 CosmicLoader；实现 TransitionWarp.tsx 消费 transitionState 与 pendingFlyTo 完成 0.8s 星光跃迁。
 
 完成后汇总改动，等待 Gate Agent 接线验收。
 ```
@@ -292,18 +300,21 @@ cosmographia/
 
 ```text
 /swarm 请严格遵循 @AGENTS.md、@docs/cosmic_website_design_spec.md 并发执行 Phase 4（双轨生产部署、安全头、快捷键深链与性能兜底）。
+【严格约束】：
+- 严禁修改 next.config.mjs（保留 output: 'standalone' 与 turbopackPluginRuntimeStrategy: 'workerThreads'）及 Phase 0 锁定契约。
+- 遵循 eslint-plugin-react-hooks v7（page.tsx 保留 useSyncExternalStore 的 WebGL2 预检模式，避免在 useEffect 体内同步 setState）。
 
 - Worker 4A（双轨生产部署、安全响应头与可观测性）：
   专属文件：Dockerfile、docker-compose.pg.yml、docker-compose.supabase.yml、Caddyfile、vercel.json、.github/workflows/deploy.yml、scripts/backup-pg.sh、scripts/supabase-keepalive.sh、.env.example、docs/r2-cors.json
-  任务：落地设计文档 §7 全部配置：1) 适配 Prisma 7 + Next 16 standalone 的多阶段 Dockerfile（启动执行 migrate deploy）；2) 方案 B（cosmographia-caddy/web/db，PG 16 healthcheck + backup-pg.sh）；3) 方案 C（美西 VPS + Supabase 美西区 + supabase-keepalive.sh 探测 /api/health）；4) 方案 A（vercel.json）；5) Caddyfile 与 vercel.json 强制配置 HSTS、X-Frame-Options、X-Content-Type-Options、Referrer-Policy 及放行 R2/blob:/data: 的 CSP；6) CI/CD 使用不可变 commit SHA 镜像标签推送 GHCR；7) 核对并补齐现有 .env.example（含 NEXT_PUBLIC_CF_ANALYTICS_TOKEN 与 Supabase 变量说明）及 docs/r2-cors.json。本机不安装 Docker，仅产齐并静态校验上述配置，容器构建（docker build）与编排验证留待上 VPS 执行。
+  任务：落地设计文档 §7 全部配置：1) 适配 Prisma 7（含 prisma.config.ts + src/generated/prisma 生成）与 Next 16 standalone 的多阶段 Dockerfile（启动执行 migrate deploy）；2) 方案 B（cosmographia-caddy/web/db，PG 16 healthcheck + backup-pg.sh）；3) 方案 C（美西 VPS + Supabase 美西区 + supabase-keepalive.sh 探测 /api/health）；4) 方案 A（vercel.json）；5) Caddyfile 与 vercel.json 强制配置 HSTS、X-Frame-Options、X-Content-Type-Options、Referrer-Policy 及放行 R2/blob:/data: 的 CSP；6) CI/CD 使用不可变 commit SHA 镜像标签推送 GHCR；7) 核对现有 .env.example（保留 Phase 0 已配置的 uselibpqcompat=true&sslmode=require 与注释，仅按需补漏）及 docs/r2-cors.json。本机不安装 Docker，仅产齐并静态校验上述配置，容器构建（docker build）与编排验证留待上 VPS 执行。
 
 - Worker 4B（全局快捷键 c c 与 URL 深链同步）：请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
   专属文件：src/hooks/useGlobalShortcuts.ts、src/app/page.tsx
-  任务：实现全局快捷键调度：支持任意非输入态 600ms 内连按 c c 呼出管理员登录/工作台，支持 Enter、Space、M、Cmd/Ctrl+K、Esc，严格屏蔽 input/textarea/select/contentEditable 焦点误触发；在 page.tsx 完善 /?body=mars&post=slug 深链解析与状态双向同步。
+  任务：实现全局快捷键调度：支持任意非输入态 600ms 内连按 c c 呼出管理员登录/工作台，支持 Enter、Space、M、Cmd/Ctrl+K、Esc，严格屏蔽 input/textarea/select/contentEditable 焦点误触发；在 page.tsx（保留既有 useSyncExternalStore WebGL2 预检逻辑）完善 /?body=mars&post=slug 深链解析与状态双向同步。
 
 - Worker 4C（性能分级、WebGL2 预检与显存审计）：请严格遵循 @.agents/skills/r3f-cosmic-engine/SKILL.md
   专属文件：src/hooks/usePerformanceTier.ts
-  任务：实现显卡/视口性能自动分级 Hook（high/medium/low）并联动 detectWebGL2Support() 完成桌面端无 WebGL2 温和降级提示；全面排查 Three.js 几何体/材质/纹理 .dispose() 防内存泄漏，确保所有 Draco 解码器指向本地自托管路径而非境外 CDN。
+  任务：在向后兼容 Phase 0 返回字段（tier/particleBudget/enablePostProcessing/dpr/reducedMotion）与 getParticleBudget 签名的前提下，实现显卡/视口性能自动分级 Hook（high/medium/low）并联动 detectWebGL2Support() 完成桌面端无 WebGL2 温和降级提示；全面排查 Three.js 几何体/材质/纹理 .dispose() 防内存泄漏，确保所有 Draco 解码器指向本地自托管路径而非境外 CDN。
 
 完成后交由 Gate Agent 执行终极门禁与视觉巡检。
 ```
@@ -312,9 +323,9 @@ cosmographia/
 
 ```text
 请严格激活并遵循 @.agents/skills/swarm-wave-gate/SKILL.md 执行本波次（Wave X）的集成接线与门禁验收：
-1. 核查 git status 与 git diff，确认无越权修改 Phase 0 契约文件；
-2. 将本波次新产出的组件/视图按设计文档接线至 src/app/page.tsx 或 src/components/canvas/SceneRouter.tsx；
+1. 核查 git status 与 git diff，确认无越权修改 Phase 0 契约文件（含 package.json、next.config.mjs、prisma.config.ts、prisma/schema.prisma 及核心数学/状态契约）；
+2. 将本波次新产出的组件/视图按设计文档接线至 src/app/page.tsx 或 src/components/canvas/SceneRouter.tsx（Wave 1 需用 SceneCanvas 替换 Phase 0 的 DynamicPhase0CanvasHost 并清理 Phase0CanvasHost 与占位球；Wave 3 需替换其余视图占位球并接入 TransitionWarp）；
 3. 依次运行 npx prisma generate、npx vitest run、npm run lint、npx tsc --noEmit、npm run build，逐一修复所有报错；
-4. 全程基于本地服务（http://localhost:3000）+ Supabase PostgreSQL 执行本波次对应的 curl 接口/安全/移动 UA 冒烟测试，并调用已挂载的 Playwright MCP 实地巡检页面渲染与控制台零报错（Wave 4 本地跳过 docker build，仅静态核验 Dockerfile/compose/Caddyfile/安全头与 .env.example 一致性，容器构建与运行统一留待 VPS 验证）；
-5. 输出标准门禁验收报告（Wave 3/4 附带 8 项人工三视图视觉巡检清单），并给出 git tag -a wave-X-pass 命令。
+4. 全程基于本地服务（http://localhost:3000）+ Supabase PostgreSQL 执行本波次对应的 curl 接口/安全/移动 UA 冒烟测试，并调用已挂载的 Playwright MCP 实地巡检页面渲染与控制台 0 Console Error / 0 Page Error / 0 WebGL-GLSL Error（忽略 R3F v9.8.2 与 Three.js 0.187 内部无害的 THREE.Clock 弃用提示；Wave 4 本地跳过 docker build，仅静态核验 Dockerfile/compose/Caddyfile/安全头与 .env.example 一致性，容器构建与运行统一留待 VPS 验证）；
+5. 输出标准门禁验收报告（Wave 3/4 附带 8 项人工三视图视觉巡检清单）；如遇本机安全策略拦截远程 DB 迁移或 git tag 推送，列出准确命令交由用户手动执行，最后给出 git tag -a wave-X-pass 命令。
 ```
