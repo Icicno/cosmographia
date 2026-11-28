@@ -1,0 +1,64 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ContentType {
+  article
+  external
+  repo
+  tool
+}
+
+enum ContentStatus {
+  draft
+  published
+}
+
+enum ContentVisibility {
+  public_full
+  public_summary
+  admin_only
+}
+
+enum ContentLanguage {
+  zh
+  en
+}
+
+model CosmicContent {
+  id          String            @id @default(uuid()) @db.Uuid
+  slug        String            @unique @db.VarChar(160)
+  celestial_id String           @db.VarChar(64)
+  parent_id   String?           @db.Uuid
+  parent      CosmicContent?    @relation("CosmicContentHierarchy", fields: [parent_id], references: [id], onDelete: SetNull)
+  children    CosmicContent[]   @relation("CosmicContentHierarchy")
+  type        ContentType
+  subtype     String?           @db.VarChar(32)
+  status      ContentStatus     @default(draft)
+  visibility  ContentVisibility @default(public_full)
+  language    ContentLanguage   @default(zh)
+  title       String            @db.VarChar(255)
+  summary     String?           @db.Text
+  content_zh  String?           @db.Text
+  content_en  String?           @db.Text
+  source_url  String?           @db.Text
+  source_name String?           @db.VarChar(128)
+  favicon_url String?           @db.Text
+  tags        String[]          @default([])
+  pinned      Boolean           @default(false)
+  sort_order  Int               @default(0)
+  fetched_at  DateTime?         @db.Timestamptz(6)
+  deleted_at  DateTime?         @db.Timestamptz(6)
+  created_at  DateTime          @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime          @updatedAt @db.Timestamptz(6)
+
+  @@index([celestial_id, status, deleted_at])
+  @@index([type, status, deleted_at])
+  @@index([pinned, sort_order])
+  @@map("cosmic_contents")
+}
