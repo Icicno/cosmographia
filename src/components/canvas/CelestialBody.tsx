@@ -284,6 +284,13 @@ export function CelestialBody({
   const selectedBodyId = useCosmicStore((s) => s.selectedBodyId);
   const hoveredBodyId = useCosmicStore((s) => s.hoveredBodyId);
   const hasLaunched = useCosmicStore((s) => s.hasLaunched);
+  const isOverlayModalOpen = useCosmicStore(
+    (s) =>
+      s.starMapOpen ||
+      s.creditsOpen ||
+      s.adminAuthModalOpen ||
+      s.adminConsoleOpen
+  );
   const selectBody = useCosmicStore((s) => s.selectBody);
   const setHoveredBody = useCosmicStore((s) => s.setHoveredBody);
 
@@ -614,7 +621,10 @@ export function CelestialBody({
     selectBody(node.id);
   };
 
-  const showLabel = hasLaunched && (isHovered || isSelected || node.category === 'planet' || node.category === 'star');
+  const showLabel =
+    !isOverlayModalOpen &&
+    hasLaunched &&
+    (isHovered || isSelected || node.category === 'planet' || node.category === 'star');
   const isUncharted = beaconState === 'uncharted';
   const isDraftOnly = beaconState === 'draft_only';
 
@@ -820,7 +830,11 @@ export function CelestialBody({
 
       {/* Bilingual Astronomical Callout (upper-right screen-space offset + 45° hairline leader + 3D occlusion) */}
       {showLabel && (
-        <Html position={[0, 0, 0]} style={{ pointerEvents: 'none' }}>
+        <Html
+          position={[0, 0, 0]}
+          zIndexRange={[10, 0]}
+          style={{ pointerEvents: 'none' }}
+        >
           <div
             ref={labelWrapperRef}
             className="pointer-events-none relative h-0 w-0"

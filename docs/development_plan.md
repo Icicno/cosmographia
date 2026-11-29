@@ -237,31 +237,36 @@ cosmographia/
 ```text
 /swarm 请严格遵循 @AGENTS.md、@docs/cosmic_website_design_spec.md 并发执行 Phase 2（全套 2D UI、移动端 /archive 分流与素材手册）。
 【严格约束】：
-- 严禁修改 Phase 0 契约文件（含 next.config.mjs、prisma.config.ts）、Phase 1 文件与 src/app/page.tsx。
-- 涉及后端请求的 Worker（2A–2D）开始编码前必须先读取 Phase 1 已落地的 src/app/api/** 路由实际返回结构（字段统一为 snake_case），严禁凭空猜测响应包装格式。
+- 严禁修改 package.json、package-lock.json、Phase 0/1 已冻结契约文件（含 next.config.mjs、prisma.config.ts、prisma/schema.prisma、src/types/cosmic.ts、src/data/celestialCatalog.ts、src/store/useCosmicStore.ts、src/lib/*）、Phase 1 的 3D/API 文件与 src/app/page.tsx（仅 Worker 2E 获授权扩展 src/proxy.ts）。
+- 依赖已全部锁版预装（fuse.js 7.5.0、react-markdown 10.1.0、remark-gfm 4.0.1、lucide-react 1.83.0、framer-motion 14.14.0、zustand 5.1.0），禁止安装新包。
+- 涉及后端请求的 Worker（2A–2D）必须对齐 Phase 1 已落地的 src/app/api/** 实际契约（字段统一为 snake_case，同源写请求携带 credentials: 'same-origin'）：
+  * 鉴权：POST /api/auth/login（入参 { key }，返回 { authenticated: true }，限流 429 返回 retry_after_seconds）、GET /api/auth/status（探活会话）、POST /api/auth/logout；
+  * 索引与内容：GET /api/index 与 GET /api/admin/index 返回 { items, total, generated_at }；GET /api/contents 返回 { items, total }；GET/PATCH/DELETE /api/contents/[slug] 与 POST /api/contents 返回 { item }；
+  * 抓取与上传：POST /api/scrape 返回 ScraperResult；POST /api/upload 未配置 R2 时返回 501（code: 'NOT_CONFIGURED'）。
+- 顶层挂载组件（MainHud、InspectDrawer、StarMapModal、AdminAuthModal、CommanderConsole）须采用零必填 Props，直接消费 src/store/useCosmicStore.ts 既有状态与动作（selectBody、closeDrawer、toggleDrawerExpanded、setDrawerTempHidden、openAdminCreateForBody、refreshIndex、requestViewTransition 等），不得臆造新 action；各弹窗/面板须自带局部 Esc 关闭监听（严格屏蔽 INPUT/TEXTAREA/SELECT/contentEditable 焦点）。
 - 遵循 eslint-plugin-react-hooks v7 严格规则，避免在 useEffect 体内同步调用 setState（客户端环境嗅探优先 useSyncExternalStore，状态更新放事件或异步回调中）。
 
-- Worker 2A（主界面极简 HUD 与致谢）：请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
+- Worker 2A（主界面极简 HUD 与致谢）：使用Gemini 4 Neon(Medium)，请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
   专属文件：src/components/hud/MainHud.tsx、src/components/hud/PlanetRail.tsx、src/components/hud/AstronomicalVoices.tsx、src/components/hud/ViewSwitcher.tsx、src/components/hud/CreditsModal.tsx
-  任务：实现左侧彩色圆点快选轴、左上角品牌与随机天文语录、顶部三段式视图切换器、右上角星图微标与右下角 Credits 致谢弹窗（Solar System Scope、NASA、ESA/JWST、HYG）。外层必须 pointer-events-none。
+  任务：实现左侧彩色圆点快选轴（PlanetRail 按当前 viewMode 从 CELESTIAL_CATALOG 动态列出该星域全部天体，太阳系覆盖全部 13 个天体含月球/ISS/双彗星，以配合 Phase 1 严格 1:1 真实尺寸下的直达选星）、左上角品牌与随机天文语录、顶部三段式视图切换器、右上角星图微标与右下角 Credits 致谢弹窗（Solar System Scope、NASA、ESA/JWST、HYG）。外层必须 pointer-events-none，仅可交互子元素 pointer-events-auto。
 
-- Worker 2B（右侧毛玻璃阅读面板）：请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
+- Worker 2B（右侧毛玻璃阅读面板）：使用Gemini 4 Neon(High)，请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
   专属文件：src/components/drawer/InspectDrawer.tsx、src/components/drawer/ArticleView.tsx、src/components/drawer/ExternalView.tsx、src/components/drawer/RepoCardView.tsx、src/components/drawer/ToolLaunchpad.tsx、src/components/drawer/UnchartedCard.tsx
-  任务：支持 45%/75% 宽屏、临时隐藏赏星与多类型分 Tab；实现全部 5 种 DrawerMode：ArticleView 禁 rehype-raw 且支持 TOC/代码复制/灯箱/复制 /archive/[slug] 链接；ExternalView 展示来源与 fetched_at、图片强制 referrerPolicy="no-referrer"、严格执行 visibility 逻辑与英文三态切换；RepoCardView 按 subtype 区分并支持 Prompt 一键复制；ToolLaunchpad 3 列启动台；UnchartedCard 科普卡含管理员快捷新建入口。
+  任务：支持 45%/75% 宽屏、临时隐藏赏星、Esc 关闭与多类型分 Tab；实现全部 5 种 DrawerMode：ArticleView 禁 rehype-raw 且支持 TOC/代码复制/灯箱/复制 /archive/[slug] 链接；ExternalView 展示来源与 fetched_at、图片强制 referrerPolicy="no-referrer"、严格执行 visibility 逻辑与英文三态切换；RepoCardView 按 subtype 区分并支持 Prompt 一键复制；ToolLaunchpad 3 列启动台；UnchartedCard 科普卡仅管理员态展示快捷新建入口（调用 openAdminCreateForBody）。
 
-- Worker 2C（星图与全局检索）：请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
+- Worker 2C（星图与全局检索）：使用Gemini 4 Neon(High)，请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
   专属文件：src/components/starmap/StarMapModal.tsx、src/components/starmap/SearchSidebar.tsx、src/components/starmap/VectorStarMap.tsx
-  任务：85% 毛玻璃弹窗；左侧 Fuse.js 模糊检索（标题/摘要/标签/天体名）与类型/星域双排筛选；右侧三尺度 2D SVG 星图脉冲联动与跨视图跃迁；右下角保留极简管理员登录备用微标。
+  任务：85% 毛玻璃弹窗（支持 Esc 关闭）；左侧 Fuse.js 模糊检索（标题/摘要/标签/天体中英文名）与类型/星域双排筛选；右侧三尺度 2D SVG 星图脉冲联动与跨视图跃迁；右下角保留极简管理员登录备用微标（触发 setAdminAuthModalOpen(true) 或直开控制台）。
 
-- Worker 2D（管理员指挥官终端与双模式编辑器）：请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
+- Worker 2D（管理员指挥官终端与双模式编辑器）：使用Gemini 4 Neon(High)，请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
   专属文件：src/components/admin/AdminAuthModal.tsx、src/components/admin/CommanderConsole.tsx、src/components/admin/ContentEditor.tsx、src/components/admin/DualLangEditor.tsx
-  任务：实现 "ENTER COMMANDER KEY" 登录弹窗与 "COSMOGRAPHIA // COMMANDER CONSOLE" 全屏工作台；支持完整元数据（slug/subtype/visibility/pinned/手动语种/带计数天体选择器）；外链调用 /api/scrape；自研 React 19 零冲突双模式编辑器——纯中文（文章/中文外链/Prompt）为“左 Markdown 源码 + 右 react-markdown 实时预览”，英文外链为“左英文原文 + 右中文译文同步滚动对照（含预览切换）”；支持粘贴/拖拽图片调用 /api/upload（若返回 501 则静默隐藏上传入口）；保存后刷新索引实时点亮星球。
+  任务：实现 "ENTER COMMANDER KEY" 登录弹窗（支持 Esc 关闭，POST /api/auth/login 传 { key } 并展示 429 倒计时退避）与 "COSMOGRAPHIA // COMMANDER CONSOLE" 全屏工作台；支持完整元数据（slug/subtype/visibility/pinned/手动语种/带计数天体选择器）；外链调用 POST /api/scrape；自研 React 19 零冲突双模式编辑器——纯中文（文章/中文外链/Prompt）为“左 Markdown 源码 + 右 react-markdown 实时预览”，英文外链为“左英文原文 + 右中文译文同步滚动对照（含预览切换）”；支持粘贴/拖拽图片调用 POST /api/upload（若返回 501 则静默隐藏上传入口）；保存/删除后调用 store 的 refreshIndex() 实时点亮星球。
 
-- Worker 2E（proxy.ts 移动端分流、/archive SSR 与素材手册）：请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
+- Worker 2E（proxy.ts 移动端分流、/archive SSR 与素材手册）：使用Gemini 4 Neon(Medium)，请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
   专属文件：src/proxy.ts、src/app/archive/page.tsx、src/app/archive/[slug]/page.tsx、src/app/sitemap.ts、docs/ASSETS_GUIDE.md
-  任务：基于 Phase 0 已就绪的 src/proxy.ts（resolveMobileArchiveRedirect 骨架）核查并补全边界处理（拦截移动端访问 / 并 307 重定向至 /archive，带 post 参数精准跳转 /archive/<slug>，带 force3d=1 放行，防循环重定向）；通过 @/lib/prisma 构建零 Three.js 依赖且无管理员入口的纯 SSR /archive 目录页与 /archive/[slug] 分享页（严格过滤 deleted_at/draft/admin_only、剥离 public_summary 正文，含 OG Meta 与桌面端“在 3D 宇宙中定位”按钮）；实现 sitemap.ts；编写详尽的 docs/ASSETS_GUIDE.md（23 天体 2K/4K WebP 转码与 R2 上传路径清单）。
+  任务：基于 Phase 0 已就绪的 src/proxy.ts（resolveMobileArchiveRedirect 骨架）核查并补全边界处理（拦截移动端访问 / 并 307 重定向至 /archive，带 post 参数精准跳转 /archive/<slug>，带 force3d=1 放行，防循环重定向）；通过 @/lib/prisma 的懒加载函数 getPrisma()（注意不是具名 prisma 实例）与 @/lib/validation 的 serializeContent / sanitizeContentForPublic 构建零 Three.js 依赖且无管理员入口的纯 SSR /archive 目录页与 /archive/[slug] 分享页（声明 export const dynamic = 'force-dynamic'，Next.js 16 动态路由必须 await params，严格过滤 deleted_at/draft/admin_only、剥离 public_summary 正文，无 DB 时安全降级不报错，含 OG Meta 与桌面端“在 3D 宇宙中定位”按钮）；实现 sitemap.ts（同样使用 getPrisma() 并在构建期/无 DB 时安全降级）；编写详尽的 docs/ASSETS_GUIDE.md（23 天体 2K/4K WebP 转码与 R2 上传路径清单）。
 
-完成后汇总改动，等待 Gate Agent 接线验收。
+完成后汇总改动，等待 Gate Agent 接线验收（Wave 2 Gate 需在 src/app/page.tsx 挂载 MainHud、InspectDrawer、StarMapModal、AdminAuthModal、CommanderConsole，并将初始化索引拉取升级为先探 GET /api/auth/status 再调用 refreshIndex()）。
 ```
 
 ### 5.4 Phase 3 指令（开启 `/swarm` 并发波次 3：5 Worker）

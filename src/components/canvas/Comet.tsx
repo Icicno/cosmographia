@@ -342,6 +342,13 @@ export function Comet({ body, celestialId, showOrbit = true }: CometProps) {
   const selectedBodyId = useCosmicStore((state) => state.selectedBodyId);
   const hoveredBodyId = useCosmicStore((state) => state.hoveredBodyId);
   const hasLaunched = useCosmicStore((state) => state.hasLaunched);
+  const isOverlayModalOpen = useCosmicStore(
+    (state) =>
+      state.starMapOpen ||
+      state.creditsOpen ||
+      state.adminAuthModalOpen ||
+      state.adminConsoleOpen
+  );
   const indexItems = useCosmicStore((state) => state.indexItems);
   const isAdminAuthenticated = useCosmicStore((state) => state.isAdminAuthenticated);
   const selectBody = useCosmicStore((state) => state.selectBody);
@@ -873,8 +880,12 @@ export function Comet({ body, celestialId, showOrbit = true }: CometProps) {
         />
 
         {/* Bilingual hover / selection callout strictly outside comet coma via screen-space diagonal offset */}
-        {hasLaunched && (isHovered || isSelected) && (
-          <Html position={[0, 0, 0]} style={{ pointerEvents: 'none' }}>
+        {!isOverlayModalOpen && hasLaunched && (isHovered || isSelected) && (
+          <Html
+            position={[0, 0, 0]}
+            zIndexRange={[10, 0]}
+            style={{ pointerEvents: 'none' }}
+          >
             <div
               ref={labelWrapperRef}
               className="pointer-events-none relative h-0 w-0"

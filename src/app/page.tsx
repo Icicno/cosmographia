@@ -5,7 +5,11 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
 import { detectWebGL2Support, shouldForce3D } from '@/lib/deviceDetect';
 import { useCosmicStore } from '@/store/useCosmicStore';
-import type { CosmicIndexItem } from '@/types/cosmic';
+import { MainHud } from '@/components/hud/MainHud';
+import { InspectDrawer } from '@/components/drawer/InspectDrawer';
+import { StarMapModal } from '@/components/starmap/StarMapModal';
+import { AdminAuthModal } from '@/components/admin/AdminAuthModal';
+import { CommanderConsole } from '@/components/admin/CommanderConsole';
 
 const DynamicSceneCanvas = dynamic(
   () =>
@@ -68,20 +72,40 @@ export default function HomePage() {
   useEffect(() => {
     if (webglState !== 'supported') return;
 
+    let cancelled = false;
     const controller = new AbortController();
 
-    fetch('/api/index', { signal: controller.signal })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { items?: CosmicIndexItem[] } | null) => {
-        if (data && Array.isArray(data.items)) {
-          useCosmicStore.getState().setIndexItems(data.items);
-        }
-      })
-      .catch(() => {
-        // Silently degrade to default catalog beacon states when DB is unavailable
-      });
+    async function bootstrapSessionAndIndex() {
+      try {
+        const authRes = await fetch('/api/auth/status', {
+          credentials: 'same-origin',
+          cache: 'no-store',
+          signal: controller.signal,
+        });
 
-    return () => controller.abort();
+        if (!cancelled && authRes.ok) {
+          const authData = (await authRes.json()) as {
+            authenticated?: boolean;
+          };
+          useCosmicStore
+            .getState()
+            .setAdminAuthenticated(Boolean(authData.authenticated));
+        }
+      } catch {
+        // Ignore abort / network errors and degrade gracefully to public index
+      }
+
+      if (!cancelled) {
+        await useCosmicStore.getState().refreshIndex();
+      }
+    }
+
+    void bootstrapSessionAndIndex();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, [webglState]);
 
   if (webglState === 'unsupported') {
@@ -112,7 +136,14 @@ export default function HomePage() {
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#04060d]">
       {webglState === 'supported' ? (
-        <DynamicSceneCanvas className="h-full w-full" />
+        <>
+          <DynamicSceneCanvas className="h-full w-full" />
+          <MainHud />
+          <InspectDrawer />
+          <StarMapModal />
+          <AdminAuthModal />
+          <CommanderConsole />
+        </>
       ) : null}
     </main>
   );

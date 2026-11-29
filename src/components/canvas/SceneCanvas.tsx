@@ -319,8 +319,9 @@ export function SceneCanvas({
     <div
       className={`relative h-screen w-screen overflow-hidden bg-[#04060d] ${className}`}
     >
-      <CanvasErrorBoundary onError={pushDevError}>
-        <Canvas
+      <div className="relative z-0 isolate h-full w-full">
+        <CanvasErrorBoundary onError={pushDevError}>
+          <Canvas
           dpr={dpr}
           camera={{ position: [0, 3.5, 9], fov: 45, near: 0.002, far: 30_000 }}
           gl={{
@@ -367,8 +368,9 @@ export function SceneCanvas({
           <CameraRig />
           <SceneRouter />
           {mountPostEffects ? <PostEffects /> : null}
-        </Canvas>
-      </CanvasErrorBoundary>
+          </Canvas>
+        </CanvasErrorBoundary>
+      </div>
 
       {/* Earth Spawn Intro DOM Overlay */}
       <EarthSpawnOverlay />
