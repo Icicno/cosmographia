@@ -18,6 +18,8 @@ export type PerformanceTier = 'high' | 'medium' | 'low';
 
 export type CelestialBeaconState = 'lit' | 'draft_only' | 'uncharted';
 
+export type OrbitalTier = 'heliocentric' | 'satellite' | 'artificial' | 'galactic';
+
 export type CelestialCategory =
   | 'star'
   | 'planet'
@@ -41,6 +43,11 @@ export interface OrbitalParams {
   eccentricity: number;
   /** Sidereal orbital period in Earth days. */
   orbitalPeriodDays: number;
+  /**
+   * Tunable in-app orbital period in real seconds at default `timeScale` (12 simDays/s).
+   * Synced automatically from `CelestialNode.gameOrbitalPeriodSeconds` in `celestialCatalog.ts`.
+   */
+  gameOrbitalPeriodSeconds?: number;
   /** Orbital inclination in degrees relative to the ecliptic plane. */
   inclinationDeg: number;
   /** Longitude of ascending node in degrees. */
@@ -102,6 +109,13 @@ export interface CelestialNode {
   minHitboxRadius?: number;
   /** Precomputed interactive collision sphere radius in scene units. */
   hitboxRadius: number;
+  /** Orbital hierarchy tier governing speed anchoring across vastly different spatial scales. */
+  orbitalTier: OrbitalTier;
+  /**
+   * Explicit tunable in-app orbital period in real-world seconds (at default 1x simulation speed).
+   * `0` for non-orbiting central/galactic anchors (e.g. Sun, Milky Way & Deep Sky objects).
+   */
+  gameOrbitalPeriodSeconds: number;
   textureKey?: string;
   textureResolution?: '2k' | '4k';
   /** Maximum flash frequency in Hz (strictly <= 3 for photosensitivity safety). */

@@ -28,6 +28,8 @@ export function PostEffects({
   }
 
   return (
+    // Keep multisampling={0} with `logarithmicDepthBuffer: true` to prevent WebGL2
+    // MSAA depth-resolve black frames in postprocessing FBOs.
     <EffectComposer multisampling={0}>
       <Bloom
         mipmapBlur

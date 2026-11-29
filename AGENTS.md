@@ -51,6 +51,7 @@
 ### 4.1 3D / WebGL / 设备分流红线
 * 移动端分流由 `src/proxy.ts` + `src/lib/deviceDetect.ts` 服务端完成；桌面端挂载 `<Canvas>` 前必须执行 `detectWebGL2Support()` 预检（支持 `/?force3d=1` 调试覆盖）。
 * `<Canvas>` 必须开启 `logarithmicDepthBuffer: true`；**所有自定义 `ShaderMaterial` 必须显式包含 `logdepthbuf` 着色器片段**，防止深度穿透。
+* 开启 `logarithmicDepthBuffer: true` 时，`@react-three/postprocessing` 的 `<EffectComposer>` **必须保持 `multisampling={0}`**；在 WebGL2 后期 FBO 中开启 MSAA（`multisampling={2|4}`）会导致深度解析异常并输出全黑画面。
 * `SceneCanvas.tsx` 需挂载 `NODE_ENV === 'development'` 专属的角落报错浮层，以便 Playwright MCP 巡检时直接捕获 WebGL/GLSL 异常。
 * 严禁在 `useFrame` 内触发 React `setState`、订阅高频 Zustand 状态或每帧 `new THREE.Vector3()`；使用 `useCosmicStore.getState()` 与预分配 ref。
 * 必须统一调用 `scale.ts`、`orbits.ts`、`astro.ts` 进行坐标与轨道计算；小天体按 `hitboxRadius` 附加隐形碰撞球；脉冲星闪烁严格限制 $\le 3\text{ Hz}$；尊重 `prefers-reduced-motion`。
@@ -104,3 +105,13 @@ npm run build
 * `NEXT_PUBLIC_ASSETS_PROXY_URL`：（可选）极端网络下经 VPS 反代素材的回退前缀
 * `NEXT_PUBLIC_CF_ANALYTICS_TOKEN`：（可选）Cloudflare Web Analytics 零 Cookie 统计 Token
 * `R2_ENDPOINT` / `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_BUCKET_NAME`：（可选）启用后台 `/api/upload` 图片直传 R2 时配置
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->

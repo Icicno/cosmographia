@@ -4,12 +4,12 @@ import dynamic from 'next/dynamic';
 import { useEffect, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
 import { detectWebGL2Support, shouldForce3D } from '@/lib/deviceDetect';
+import { useCosmicStore } from '@/store/useCosmicStore';
+import type { CosmicIndexItem } from '@/types/cosmic';
 
-const DynamicPhase0CanvasHost = dynamic(
+const DynamicSceneCanvas = dynamic(
   () =>
-    import('@/components/canvas/SceneRouter').then(
-      (mod) => mod.Phase0CanvasHost
-    ),
+    import('@/components/canvas/SceneCanvas').then((mod) => mod.SceneCanvas),
   {
     ssr: false,
     loading: () => (
@@ -65,6 +65,25 @@ export default function HomePage() {
     return () => window.clearTimeout(timer);
   }, [router, webglState]);
 
+  useEffect(() => {
+    if (webglState !== 'supported') return;
+
+    const controller = new AbortController();
+
+    fetch('/api/index', { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { items?: CosmicIndexItem[] } | null) => {
+        if (data && Array.isArray(data.items)) {
+          useCosmicStore.getState().setIndexItems(data.items);
+        }
+      })
+      .catch(() => {
+        // Silently degrade to default catalog beacon states when DB is unavailable
+      });
+
+    return () => controller.abort();
+  }, [webglState]);
+
   if (webglState === 'unsupported') {
     return (
       <main className="flex min-h-screen flex-col items-center justify-center bg-[#04060d] px-6 text-center">
@@ -92,28 +111,9 @@ export default function HomePage() {
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#04060d]">
-      <div className="absolute inset-0">
-        {webglState === 'supported' ? <DynamicPhase0CanvasHost /> : null}
-      </div>
-
-      <div className="pointer-events-none relative z-10 flex h-full w-full flex-col items-center justify-between py-12 text-center">
-        <div className="font-mono text-[11px] tracking-[0.25em] text-slate-400/80">
-          PHASE 0 // ENGINE FOUNDATION READY
-        </div>
-
-        <div>
-          <h1 className="cosmos-title-display text-2xl text-slate-100 sm:text-4xl">
-            C O S M O G R A P H I A
-          </h1>
-          <p className="mt-3 text-sm font-extralight tracking-[0.55em] text-slate-300/90">
-            宇 宙 纪 实 录
-          </p>
-        </div>
-
-        <p className="font-mono text-xs tracking-[0.3em] text-amber-200/80">
-          PRESS ENTER TO ASCEND
-        </p>
-      </div>
+      {webglState === 'supported' ? (
+        <DynamicSceneCanvas className="h-full w-full" />
+      ) : null}
     </main>
   );
 }

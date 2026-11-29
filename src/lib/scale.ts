@@ -4,9 +4,22 @@
  * and Milky Way scenes without WebGL floating-point precision jitter.
  */
 
-export const SOLAR_DISTANCE_OFFSET = 6.5;
-export const SOLAR_DISTANCE_SCALE = 14.5;
+export const SOLAR_DISTANCE_OFFSET = 18.5;
+export const SOLAR_DISTANCE_SCALE = 18.5;
 export const SOLAR_AU_CURVE_FACTOR = 1.85;
+
+/** True solar diameter (km) and anchor render radius for 1:1 linear solar body sizing. */
+export const SUN_DIAMETER_KM = 1_392_700;
+export const SUN_RENDER_RADIUS = 14.0;
+
+/**
+ * Convert a real celestial diameter (km) directly into true 1:1 linear scene radius
+ * anchored at `SUN_RENDER_RADIUS = 14.0` (e.g. Sun/Jupiter ≈ 9.96x, Sun/Earth ≈ 109.3x).
+ */
+export function diameterKmToTrueSolarRadius(diameterKm: number): number {
+  if (!Number.isFinite(diameterKm) || diameterKm <= 0) return 0;
+  return Number(((diameterKm / SUN_DIAMETER_KM) * SUN_RENDER_RADIUS).toFixed(3));
+}
 
 /**
  * Clamp a numeric value into [min, max].

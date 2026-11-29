@@ -3,10 +3,17 @@ import {
   auToSceneDistance,
   clamp,
   computeHitboxRadius,
+  diameterKmToTrueSolarRadius,
   galacticLyToScene,
   radiusKmToScene,
 } from '@/lib/scale';
 import {
+  DEFAULT_SIM_TIME_SCALE,
+  computeHeliocentricGamePeriodSeconds,
+  computeRaySphereVisibility,
+  computeSolarLabelVisibility,
+  getBodyAngularSpeedRadPerSec,
+  getBodyGameOrbitalPeriodSeconds,
   getBodyPosition,
   getOrbitalPosition,
   sampleOrbitPath,
@@ -73,13 +80,75 @@ describe('orbits.ts', () => {
     }
   });
 
-  it('places the Sun at origin and produces deterministic planetary orbits', () => {
+  it('places the Sun at origin and produces deterministic tiered planetary orbits', () => {
     expect(getBodyPosition('sun', 0)).toEqual([0, 0, 0]);
     expect(getBodyPosition('sun', 500)).toEqual([0, 0, 0]);
 
+    // Earth completes 1 full orbit in 3000 real seconds at DEFAULT_SIM_TIME_SCALE (12 simDays/s)
+    const earthCycleDays = 3000 * DEFAULT_SIM_TIME_SCALE;
     const earthT0 = getBodyPosition('earth', 0);
-    const earthT1 = getBodyPosition('earth', 365.256);
-    expect(Math.hypot(earthT0[0] - earthT1[0], earthT0[1] - earthT1[1], earthT0[2] - earthT1[2])).toBeLessThan(1e-4);
+    const earthT1 = getBodyPosition('earth', earthCycleDays);
+    expect(
+      Math.hypot(earthT0[0] - earthT1[0], earthT0[1] - earthT1[1], earthT0[2] - earthT1[2])
+    ).toBeLessThan(1e-4);
+
+    // After 1 real second (12 simDays), Earth moves only ~1/3000th of its orbit (not 1/30th)
+    const earth1s = getBodyPosition('earth', DEFAULT_SIM_TIME_SCALE);
+    const radius = Math.hypot(earthT0[0], earthT0[1], earthT0[2]);
+    const arc1s = Math.hypot(
+      earth1s[0] - earthT0[0],
+      earth1s[1] - earthT0[1],
+      earth1s[2] - earthT0[2]
+    );
+    const angleDeg1s = (arc1s / radius) * (180 / Math.PI);
+    expect(angleDeg1s).toBeCloseTo(360 / 3000, 2);
+  });
+
+  it('enforces tiered orbital speed anchors and heliocentric logarithmic curve consistency', () => {
+    const issPeriod = getBodyGameOrbitalPeriodSeconds('iss_station');
+    const moonPeriod = getBodyGameOrbitalPeriodSeconds('moon');
+    const mercuryPeriod = getBodyGameOrbitalPeriodSeconds('mercury');
+    const earthPeriod = getBodyGameOrbitalPeriodSeconds('earth');
+    const neptunePeriod = getBodyGameOrbitalPeriodSeconds('neptune');
+
+    expect(issPeriod).toBeGreaterThanOrEqual(200);
+    expect(issPeriod).toBeLessThanOrEqual(300);
+    expect(moonPeriod).toBeGreaterThanOrEqual(450);
+    expect(moonPeriod).toBeLessThanOrEqual(600);
+    expect(mercuryPeriod).toBeGreaterThanOrEqual(1200);
+    expect(mercuryPeriod).toBeLessThanOrEqual(1500);
+    expect(earthPeriod).toBe(3000);
+    expect(neptunePeriod).toBeGreaterThanOrEqual(9000);
+    expect(neptunePeriod).toBeLessThanOrEqual(12000);
+
+    // Strictly monotonic angular speed hierarchy: ISS fastest -> Neptune slowest
+    const orderedFastToSlow = [
+      'iss_station',
+      'moon',
+      'mercury',
+      'venus',
+      'earth',
+      'mars',
+      'jupiter',
+      'saturn',
+      'halley_comet',
+      'uranus',
+      'hale_bopp',
+      'neptune',
+    ];
+    for (let i = 1; i < orderedFastToSlow.length; i += 1) {
+      expect(getBodyAngularSpeedRadPerSec(orderedFastToSlow[i - 1])).toBeGreaterThan(
+        getBodyAngularSpeedRadPerSec(orderedFastToSlow[i])
+      );
+    }
+
+    // Every heliocentric orbiting body matches the shared shifted-log curve within 1s
+    for (const node of CELESTIAL_CATALOG) {
+      if (node.orbitalTier === 'heliocentric' && node.id !== 'sun' && node.orbital) {
+        const expected = computeHeliocentricGamePeriodSeconds(node.orbital.orbitalPeriodDays);
+        expect(Math.abs(node.gameOrbitalPeriodSeconds - expected)).toBeLessThanOrEqual(1);
+      }
+    }
   });
 
   it('positions Moon and ISS relative to Earth at all times', () => {
@@ -91,10 +160,12 @@ describe('orbits.ts', () => {
     const moonDist = Math.hypot(moon[0] - earth[0], moon[1] - earth[1], moon[2] - earth[2]);
     const issDist = Math.hypot(iss[0] - earth[0], iss[1] - earth[1], iss[2] - earth[2]);
 
-    expect(moonDist).toBeGreaterThan(2.5);
-    expect(moonDist).toBeLessThan(3.8);
-    expect(issDist).toBeGreaterThan(1.5);
-    expect(issDist).toBeLessThan(2.4);
+    // Moon & ISS orbit outside Earth's 0.128 radius with clean separation
+    expect(issDist).toBeGreaterThan(0.28);
+    expect(issDist).toBeLessThan(0.42);
+    expect(moonDist).toBeGreaterThan(0.6);
+    expect(moonDist).toBeLessThan(0.85);
+    expect(moonDist).toBeGreaterThan(issDist);
   });
 
   it('samples closed orbital paths and handles parent offsets', () => {
@@ -116,6 +187,36 @@ describe('orbits.ts', () => {
       [1, 2, 3]
     );
     expect(staticPos).toEqual([1, 2, 3]);
+  });
+
+  it('occludes planetary DOM labels behind the Sun and keeps foreground labels visible', () => {
+    // Camera at +Z = 160 looking toward origin (Sun at 0,0,0 with r = 14.0)
+    // Planet directly behind the Sun at z = -50 -> occluded (0)
+    expect(computeRaySphereVisibility(0, 0, 160, 0, 0, -50, 0, 0, 0, 14)).toBe(0);
+    expect(
+      computeSolarLabelVisibility('mars', 0, 0, 160, 0, 0, -50, 0.1, 0)
+    ).toBe(0);
+
+    // Planet in front of the Sun at z = +50 -> fully visible (1)
+    expect(computeRaySphereVisibility(0, 0, 160, 0, 0, 50, 0, 0, 0, 14)).toBe(1);
+    expect(
+      computeSolarLabelVisibility('mars', 0, 0, 160, 0, 0, 50, 0.1, 0)
+    ).toBe(1);
+
+    // Planet well to the side of the Sun at x = 35, z = -50 -> fully visible (1)
+    expect(
+      computeSolarLabelVisibility('mars', 0, 0, 160, 35, 0, -50, 0.1, 0)
+    ).toBe(1);
+
+    // Sun's own label is never self-occluded by the Sun
+    expect(
+      computeSolarLabelVisibility('sun', 0, 20, 160, 0, 0, 0, 16.24, 0)
+    ).toBe(1);
+
+    // Limb transition smoothly ramps between 0 and 1 (at z=-50, x=18.6 grazes Sun at perp ≈ 14.1)
+    const limbVis = computeRaySphereVisibility(0, 0, 160, 18.6, 0, -50, 0, 0, 0, 14);
+    expect(limbVis).toBeGreaterThan(0);
+    expect(limbVis).toBeLessThan(1);
   });
 });
 
@@ -247,11 +348,69 @@ describe('celestialCatalog.ts', () => {
     expect(isValidCelestialId('sagittarius_a')).toBe(true);
     expect(isValidCelestialId('unknown_planet')).toBe(false);
 
-    expect(CELESTIAL_BY_ID.iss_station.hitboxRadius).toBeGreaterThanOrEqual(0.8);
-    expect(CELESTIAL_BY_ID.moon.hitboxRadius).toBeGreaterThanOrEqual(0.7);
-    expect(CELESTIAL_BY_ID.mercury.hitboxRadius).toBeGreaterThanOrEqual(0.75);
-    expect(CELESTIAL_BY_ID.halley_comet.hitboxRadius).toBeGreaterThanOrEqual(0.9);
-    expect(CELESTIAL_BY_ID.hale_bopp.hitboxRadius).toBeGreaterThanOrEqual(0.9);
+    // True 1:1 linear diameter proportions across Sun, all 8 planets, and Moon
+    const trueScaleBodies = [
+      'sun',
+      'mercury',
+      'venus',
+      'earth',
+      'moon',
+      'mars',
+      'jupiter',
+      'saturn',
+      'uranus',
+      'neptune',
+    ];
+    for (const id of trueScaleBodies) {
+      const body = CELESTIAL_BY_ID[id];
+      const expectedRadius = diameterKmToTrueSolarRadius(body.physical.diameterKm ?? 0);
+      expect(Math.abs(body.renderRadius - expectedRadius)).toBeLessThanOrEqual(0.002);
+    }
+    expect(CELESTIAL_BY_ID.sun.renderRadius / CELESTIAL_BY_ID.jupiter.renderRadius).toBeCloseTo(
+      9.96,
+      1
+    );
+    expect(CELESTIAL_BY_ID.sun.renderRadius / CELESTIAL_BY_ID.earth.renderRadius).toBeCloseTo(
+      109.3,
+      0
+    );
+    expect(CELESTIAL_BY_ID.jupiter.renderRadius / CELESTIAL_BY_ID.earth.renderRadius).toBeCloseTo(
+      10.98,
+      1
+    );
+
+    // Mercury perihelion clears Sun + corona comfortably
+    const mercuryPerihelion =
+      auToSceneDistance(CELESTIAL_BY_ID.mercury.orbital?.semiMajorAxisAU ?? 0) *
+      (1 - (CELESTIAL_BY_ID.mercury.orbital?.eccentricity ?? 0));
+    expect(mercuryPerihelion).toBeGreaterThan(CELESTIAL_BY_ID.sun.renderRadius * 1.4);
+
+    // Enlarged hitboxes stay clickable and non-overlapping around Earth
+    expect(CELESTIAL_BY_ID.iss_station.hitboxRadius).toBeGreaterThanOrEqual(
+      CELESTIAL_BY_ID.iss_station.renderRadius * 4
+    );
+    expect(CELESTIAL_BY_ID.moon.hitboxRadius).toBeGreaterThanOrEqual(
+      CELESTIAL_BY_ID.moon.renderRadius * 4
+    );
+    expect(
+      CELESTIAL_BY_ID.earth.hitboxRadius + CELESTIAL_BY_ID.iss_station.hitboxRadius
+    ).toBeLessThan(CELESTIAL_BY_ID.iss_station.orbital?.localOrbitRadius ?? 0);
+    expect(CELESTIAL_BY_ID.mercury.hitboxRadius).toBeGreaterThanOrEqual(1.2);
+    expect(CELESTIAL_BY_ID.halley_comet.hitboxRadius).toBeGreaterThanOrEqual(1.2);
+    expect(CELESTIAL_BY_ID.hale_bopp.hitboxRadius).toBeGreaterThanOrEqual(1.2);
     expect(CELESTIAL_BY_ID.crab_pulsar.maxPulseHz).toBeLessThanOrEqual(3);
+
+    // Every single one of the 23 bodies explicitly declares orbitalTier & gameOrbitalPeriodSeconds
+    const validTiers = new Set(['heliocentric', 'satellite', 'artificial', 'galactic']);
+    for (const node of CELESTIAL_CATALOG) {
+      expect(validTiers.has(node.orbitalTier)).toBe(true);
+      expect(typeof node.gameOrbitalPeriodSeconds).toBe('number');
+      expect(Number.isFinite(node.gameOrbitalPeriodSeconds)).toBe(true);
+      expect(node.gameOrbitalPeriodSeconds).toBeGreaterThanOrEqual(0);
+    }
+    expect(CELESTIAL_BY_ID.iss_station.orbitalTier).toBe('artificial');
+    expect(CELESTIAL_BY_ID.moon.orbitalTier).toBe('satellite');
+    expect(CELESTIAL_BY_ID.earth.orbitalTier).toBe('heliocentric');
+    expect(CELESTIAL_BY_ID.sagittarius_a.orbitalTier).toBe('galactic');
   });
 });

@@ -209,23 +209,23 @@ cosmographia/
 - 严禁修改 package.json、package-lock.json、next.config.mjs（含 turbopackPluginRuntimeStrategy: 'workerThreads'）、prisma.config.ts、prisma/schema.prisma、src/types/cosmic.ts、src/data/celestialCatalog.ts、src/store/useCosmicStore.ts、src/lib/scale.ts、src/lib/orbits.ts、src/lib/astro.ts、src/lib/deviceDetect.ts、src/proxy.ts 及 src/app/page.tsx。
 - 项目已锁定 Prisma 7.10.1（客户端从 @/generated/prisma/client 导入，模型与 DTO 统一为 snake_case）、Zod v4（4.6.7，错误读取 error.issues）、Three.js 0.187（统一 THREE.SRGBColorSpace，不新增 THREE.Clock）、eslint-plugin-react-hooks v7（禁止在 useEffect 体内同步 setState）。
 
-- Worker 1A（安全鉴权、健康探活、索引与 CRUD）：
+- Worker 1A（安全鉴权、健康探活、索引与 CRUD）：使用Gemini 4 Neon(High)
   专属文件：src/lib/prisma.ts、src/lib/auth.ts、src/lib/validation.ts、src/app/api/health/route.ts、src/app/api/auth/**、src/app/api/index/route.ts、src/app/api/admin/index/route.ts、src/app/api/contents/**、tests/unit/auth-and-validation.spec.ts
   任务：Prisma 7 单例（从 @/generated/prisma/client 导入 PrismaClient，通过 @prisma/adapter-pg + pg 接入 .env 的 DATABASE_URL，并对仅含 sslmode=require 的连接串复用 prisma/seed.ts 的 uselibpqcompat=true 规范化逻辑防 P1011）；GET /api/health 检测应用与 DB 连通性；auth.ts 实现 IP 限流与指数退避、timingSafeEqual 比对 ADMIN_SECRET_KEY、独立 JWT_SECRET 签发 HttpOnly+Secure+SameSite=Lax Cookie、写接口强制 CSRF Origin 校验；GET /api/index 仅返回 published 且非 admin_only；GET /api/admin/index 强制鉴权+private, no-store；CRUD 全量 Zod v4 校验（对齐 snake_case 字段），GET /api/contents 对匿名用户剥离 public_summary 正文，DELETE 执行软删除。补全 Vitest 单测。
 
-- Worker 1B（SSRF 防护抓取与魔数校验 R2 上传）：
+- Worker 1B（SSRF 防护抓取与魔数校验 R2 上传）：使用Gemini 4 Neon(High)
   专属文件：src/lib/scraper.ts、src/lib/upload.ts、src/app/api/scrape/route.ts、src/app/api/upload/route.ts、tests/unit/scraper-and-upload.spec.ts
   任务：强鉴权+强制 CSRF 的 /api/scrape（Zod v4 校验；主通道 Jina Reader 支持 JINA_API_KEY；降级直连前拦截非 http/https、DNS 解析拦截私有/回环/保留 IP、重定向 <=3、响应 <=5MB、超时 <=10s；剔除代码块与 URL 后计算中文占比判语种）；强鉴权+强制 CSRF 的 /api/upload（若未配置 R2 写入密钥返回 501；启用时必须校验文件头二进制 Magic Bytes 仅放行 PNG/JPEG/WebP/GIF 且严禁 SVG、体积 <=5MB 后直传 R2）。编写 SSRF、语种与魔数校验 Vitest 单测。
 
-- Worker 1C（3D 画布、太阳与行星主体）：请严格遵循 @.agents/skills/r3f-cosmic-engine/SKILL.md
+- Worker 1C（3D 画布、太阳与行星主体）：使用Gemini 4 Neon(Medium)，请严格遵循 @.agents/skills/r3f-cosmic-engine/SKILL.md
   专属文件：src/components/canvas/SceneCanvas.tsx、src/components/canvas/SolarSystem.tsx、src/components/canvas/CelestialBody.tsx
   任务：搭建开启 logarithmicDepthBuffer: true 的 R3F 画布、斜向银河背景、webglcontextlost 2D 降级提示及 NODE_ENV=development 角落 WebGL 报错浮层；调用 scale.ts/orbits.ts/assets.ts 桩/shaders/index.ts 桩渲染太阳与八大行星/月球/ISS、土星环、hitboxRadius 放大隐形碰撞球、点亮/草稿琥珀虚线/未探索暗网格三态及双语极简悬浮标签（Three.js 0.187 统一使用 SRGBColorSpace，避免在 useEffect 内同步 setState）。
 
-- Worker 1E（小行星带、柯伊伯带与双彗星）：请严格遵循 @.agents/skills/r3f-cosmic-engine/SKILL.md
+- Worker 1E（小行星带、柯伊伯带与双彗星）：使用Gemini 4 Neon(Medium)，请严格遵循 @.agents/skills/r3f-cosmic-engine/SKILL.md
   专属文件：src/components/canvas/AsteroidBelt.tsx、src/components/canvas/Comet.tsx
   任务：使用 InstancedMesh / Points 渲染火星-木星主小行星带与海王星外柯伊伯带微粒（数量随 usePerformanceTier 桩动态调节）；渲染哈雷彗星（冰蓝尾）与海尔-波普彗星（蓝+金白双尾），彗尾始终背向太阳并附加 hitboxRadius 放大碰撞球，确保卸载时 .dispose()。
 
-- Worker 1D（相机与地球升空演出）：请严格遵循 @.agents/skills/r3f-cosmic-engine/SKILL.md
+- Worker 1D（相机与地球升空演出）：使用Gemini 4 Neon(High)，请严格遵循 @.agents/skills/r3f-cosmic-engine/SKILL.md
   专属文件：src/components/canvas/CameraRig.tsx、src/components/canvas/EarthSpawnOverlay.tsx
   任务：实现地球出生点与 "C O S M O G R A P H I A" / "宇 宙 纪 实 录" / "PRESS ENTER TO ASCEND"；监听 Enter 触发 4.5s GSAP 升空曲线（支持 Enter/Space 跳过，prefers-reduced-motion 时 0.5s 柔和淡入）；调用 orbits.ts 实现点击天体平滑 Fly-to 并锁定左偏 1/3 处同步跟随公转。
 
