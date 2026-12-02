@@ -18,6 +18,7 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import type { CosmicContent } from '@/types/cosmic';
+import { extractMarkdownHeadings, slugifyHeading } from '@/lib/markdownToc';
 
 export interface ArticleViewProps {
   items: readonly CosmicContent[];
@@ -27,78 +28,14 @@ export interface ArticleViewProps {
   isAdmin: boolean;
   accentColor: string;
   reducedMotion?: boolean;
+  /** Hide the inline collapsible TOC when the wide-screen drawer left TOC takes over. */
+  hideInlineToc?: boolean;
   onSelectSlug: (slug: string | null) => void;
-}
-
-interface TocHeading {
-  id: string;
-  level: number;
-  text: string;
 }
 
 interface LightboxImage {
   src: string;
   alt: string;
-}
-
-function stripInlineMarkdown(raw: string): string {
-  return raw
-    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/(\*\*|__|\*|_)(.*?)\1/g, '$2')
-    .trim();
-}
-
-function slugifyHeading(text: string): string {
-  const normalized = text
-    .toLowerCase()
-    .trim()
-    .replace(/[^\p{L}\p{N}\s-]/gu, '')
-    .replace(/\s+/g, '-')
-    .replace(/-+/g, '-');
-  return normalized ? `toc-${normalized}` : 'toc-section';
-}
-
-function extractHeadings(markdown: string): TocHeading[] {
-  const lines = markdown.split(/\r?\n/);
-  const headings: TocHeading[] = [];
-  let inFence = false;
-  let fenceChar = '';
-
-  for (const line of lines) {
-    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/);
-    if (fenceMatch && fenceMatch[1]) {
-      const ch = fenceMatch[1][0] ?? '`';
-      if (!inFence) {
-        inFence = true;
-        fenceChar = ch;
-      } else if (ch === fenceChar) {
-        inFence = false;
-        fenceChar = '';
-      }
-      continue;
-    }
-
-    if (inFence) {
-      continue;
-    }
-
-    const match = line.match(/^(#{1,4})\s+(.+?)\s*#*$/);
-    if (match && match[1] && match[2]) {
-      const level = match[1].length;
-      const text = stripInlineMarkdown(match[2]);
-      if (text) {
-        headings.push({
-          id: slugifyHeading(text),
-          level,
-          text,
-        });
-      }
-    }
-  }
-
-  return headings;
 }
 
 function extractNodeText(node: React.ReactNode): string {
@@ -275,6 +212,7 @@ export function ArticleView({
   isAdmin,
   accentColor,
   reducedMotion = false,
+  hideInlineToc = false,
   onSelectSlug,
 }: ArticleViewProps): React.ReactElement {
   const [tocOpen, setTocOpen] = useState(true);
@@ -300,7 +238,7 @@ export function ArticleView({
   }, [displayedArticle]);
 
   const headings = useMemo(
-    () => extractHeadings(markdownSource),
+    () => extractMarkdownHeadings(markdownSource),
     [markdownSource]
   );
 
@@ -330,6 +268,7 @@ export function ArticleView({
         return (
           <h1
             id={id}
+            data-toc-heading="true"
             className="mt-6 mb-3 scroll-mt-4 border-b border-white/10 pb-2 text-xl font-semibold tracking-wide text-slate-100"
           >
             {children}
@@ -341,6 +280,7 @@ export function ArticleView({
         return (
           <h2
             id={id}
+            data-toc-heading="true"
             className="mt-6 mb-2.5 scroll-mt-4 text-lg font-semibold text-slate-100"
           >
             {children}
@@ -352,6 +292,7 @@ export function ArticleView({
         return (
           <h3
             id={id}
+            data-toc-heading="true"
             className="mt-5 mb-2 scroll-mt-4 text-base font-medium text-slate-100"
           >
             {children}
@@ -363,6 +304,7 @@ export function ArticleView({
         return (
           <h4
             id={id}
+            data-toc-heading="true"
             className="mt-4 mb-1.5 scroll-mt-4 font-mono text-sm font-medium text-slate-200"
           >
             {children}
@@ -687,8 +629,8 @@ export function ArticleView({
         )}
       </header>
 
-      {/* Auto-generated Table of Contents */}
-      {headings.length >= 2 && (
+      {/* Auto-generated Table of Contents (hidden when wide-screen drawer TOC replaces left rail) */}
+      {!hideInlineToc && headings.length >= 2 && (
         <nav
           aria-label="文章目录"
           className="rounded-sm border border-white/10 bg-white/[0.025]"

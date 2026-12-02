@@ -6,6 +6,8 @@ import { useRouter } from 'next/navigation';
 import { detectWebGL2Support, shouldForce3D } from '@/lib/deviceDetect';
 import { useCosmicStore } from '@/store/useCosmicStore';
 import { MainHud } from '@/components/hud/MainHud';
+import { DeepSpaceHud } from '@/components/hud/DeepSpaceHud';
+import { CosmicLoader } from '@/components/hud/CosmicLoader';
 import { InspectDrawer } from '@/components/drawer/InspectDrawer';
 import { StarMapModal } from '@/components/starmap/StarMapModal';
 import { AdminAuthModal } from '@/components/admin/AdminAuthModal';
@@ -139,6 +141,8 @@ export default function HomePage() {
         <>
           <DynamicSceneCanvas className="h-full w-full" />
           <MainHud />
+          <DeepSpaceHud />
+          <CosmicLoader />
           <InspectDrawer />
           <StarMapModal />
           <AdminAuthModal />

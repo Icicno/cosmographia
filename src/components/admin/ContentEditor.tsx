@@ -1,15 +1,26 @@
 'use client';
 
-import { useMemo, useState, type KeyboardEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type KeyboardEvent,
+  type MutableRefObject,
+} from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
+  ArrowLeft,
   Check,
   Download,
   ExternalLink,
   Globe,
   Languages,
   Loader2,
+  Minus,
   Pin,
+  Plus,
   Save,
   Sparkles,
   Tag,
@@ -20,6 +31,7 @@ import {
   CELESTIAL_CATALOG,
   getCelestialById,
 } from '@/data/celestialCatalog';
+import { useCosmicStore } from '@/store/useCosmicStore';
 import type {
   ContentLanguage,
   ContentStatus,
@@ -41,10 +53,15 @@ export interface ContentEditorProps {
   initialContent?: CosmicContent | null;
   initialCelestialId?: string | null;
   allItems: readonly CosmicIndexItem[];
-  onSaved: (item: CosmicContent, notice?: string) => Promise<void> | void;
+  onSaved: (
+    item: CosmicContent,
+    notice?: string,
+    options?: { exitAfterSave?: boolean }
+  ) => Promise<void> | void;
   onDeleted: (deletedId: string) => Promise<void> | void;
   onCancel?: () => void;
   onAuthExpired: () => void;
+  exitTriggerRef?: MutableRefObject<(() => void) | null>;
 }
 
 interface ApiValidationIssue {
@@ -74,7 +91,7 @@ const CONTENT_TYPE_OPTIONS: readonly {
 }[] = [
   { value: 'article', label: '知识库文章', tag: 'ARTICLE' },
   { value: 'external', label: '精选外链', tag: 'EXTERNAL' },
-  { value: 'repo', label: '仓库 / Prompt / Skill', tag: 'REPO' },
+  { value: 'repo', label: '仓库', tag: 'REPO' },
   { value: 'tool', label: '常用工具', tag: 'TOOL' },
 ];
 
@@ -140,6 +157,29 @@ function extractApiErrorMessage(
   return payload.error ?? fallback;
 }
 
+function buildEditorSnapshot(fields: {
+  title: string;
+  slug: string;
+  celestialId: string;
+  type: ContentType;
+  subtype: string;
+  status: ContentStatus;
+  visibility: ContentVisibility;
+  sourceLang: ContentLanguage;
+  pinned: boolean;
+  sortOrder: string;
+  tags: readonly string[];
+  tagDraft: string;
+  summary: string;
+  sourceUrl: string;
+  sourceName: string;
+  faviconUrl: string;
+  contentZh: string;
+  contentEn: string;
+}): string {
+  return JSON.stringify(fields);
+}
+
 export function ContentEditor({
   mode,
   initialContent = null,
@@ -149,6 +189,7 @@ export function ContentEditor({
   onDeleted,
   onCancel,
   onAuthExpired,
+  exitTriggerRef,
 }: ContentEditorProps) {
   const defaultBodyId = useMemo(() => {
     if (mode === 'edit' && initialContent?.celestial_id) {
@@ -228,6 +269,122 @@ export function ContentEditor({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [zenMode, setZenMode] = useState(false);
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+
+  const reducedMotion = useCosmicStore((s) => s.reducedMotion);
+  const effectiveZenMode = zenMode && type !== 'tool';
+
+  const currentSnapshot = useMemo(
+    () =>
+      buildEditorSnapshot({
+        title,
+        slug,
+        celestialId,
+        type,
+        subtype,
+        status,
+        visibility,
+        sourceLang,
+        pinned,
+        sortOrder,
+        tags,
+        tagDraft,
+        summary,
+        sourceUrl,
+        sourceName,
+        faviconUrl,
+        contentZh,
+        contentEn,
+      }),
+    [
+      title,
+      slug,
+      celestialId,
+      type,
+      subtype,
+      status,
+      visibility,
+      sourceLang,
+      pinned,
+      sortOrder,
+      tags,
+      tagDraft,
+      summary,
+      sourceUrl,
+      sourceName,
+      faviconUrl,
+      contentZh,
+      contentEn,
+    ]
+  );
+
+  const [savedSnapshot, setSavedSnapshot] = useState<string>(currentSnapshot);
+  const isDirty = currentSnapshot !== savedSnapshot;
+  const isEditingPublished =
+    mode === 'edit' && initialContent?.status === 'published';
+
+  const handleRequestExit = useCallback(() => {
+    if (!onCancel) return;
+    if (isDirty) {
+      setLeaveConfirmOpen(true);
+      return;
+    }
+    onCancel();
+  }, [isDirty, onCancel]);
+
+  // Expose guarded exit handler so CommanderConsole's top brand button shares the same prompt
+  useEffect(() => {
+    if (!exitTriggerRef) return;
+    exitTriggerRef.current = handleRequestExit;
+    return () => {
+      exitTriggerRef.current = null;
+    };
+  }, [exitTriggerRef, handleRequestExit]);
+
+  // Warn before browser tab unload/reload if there are unsaved changes
+  useEffect(() => {
+    if (!isDirty) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isDirty]);
+
+  // Capture-phase Esc handler: closes leave-confirm dialog or exits Zen writing mode cleanly
+  useEffect(() => {
+    if (!effectiveZenMode && !leaveConfirmOpen) return;
+
+    function handleEditorEscape(event: globalThis.KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+      if (leaveConfirmOpen) {
+        event.preventDefault();
+        event.stopPropagation();
+        setLeaveConfirmOpen(false);
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      setZenMode(false);
+    }
+
+    window.addEventListener('keydown', handleEditorEscape, true);
+    return () => {
+      window.removeEventListener('keydown', handleEditorEscape, true);
+    };
+  }, [effectiveZenMode, leaveConfirmOpen]);
 
   // Content count per celestial body from current admin index
   const bodyCountMap = useMemo(() => {
@@ -421,7 +578,10 @@ export function ContentEditor({
     }
   };
 
-  const handleSave = async (overrideStatus?: ContentStatus) => {
+  const handleSave = async (
+    overrideStatus?: ContentStatus,
+    options?: { exitAfterSave?: boolean }
+  ): Promise<boolean> => {
     setErrorMessage(null);
     setSuccessMessage(null);
 
@@ -429,7 +589,7 @@ export function ContentEditor({
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
       setErrorMessage('标题不能为空。');
-      return;
+      return false;
     }
 
     const trimmedSlug = slug.trim();
@@ -437,7 +597,7 @@ export function ContentEditor({
       setErrorMessage(
         'Slug 仅支持小写英文字母、数字和单个连字符（例如 deep-space-notes）。'
       );
-      return;
+      return false;
     }
 
     const parsedSortOrder = Number.parseInt(sortOrder.trim() || '0', 10);
@@ -447,7 +607,7 @@ export function ContentEditor({
       parsedSortOrder > 100_000
     ) {
       setErrorMessage('排序权重需为 -100000 至 100000 之间的整数。');
-      return;
+      return false;
     }
 
     // Include any pending tag text before saving
@@ -512,7 +672,7 @@ export function ContentEditor({
 
       if (response.status === 401 || response.status === 403) {
         onAuthExpired();
-        return;
+        return false;
       }
 
       const data = (await response
@@ -523,11 +683,33 @@ export function ContentEditor({
         setErrorMessage(
           extractApiErrorMessage(data, `保存失败（HTTP ${response.status}）`)
         );
-        return;
+        return false;
       }
 
       setStatus(data.item.status);
       setSlug(data.item.slug);
+      setSavedSnapshot(
+        buildEditorSnapshot({
+          title,
+          slug: data.item.slug,
+          celestialId,
+          type,
+          subtype,
+          status: data.item.status,
+          visibility,
+          sourceLang,
+          pinned,
+          sortOrder,
+          tags: finalTags,
+          tagDraft: '',
+          summary,
+          sourceUrl,
+          sourceName,
+          faviconUrl,
+          contentZh,
+          contentEn,
+        })
+      );
 
       const dupNotice =
         typeof data.duplicate_source_count === 'number' &&
@@ -538,9 +720,11 @@ export function ContentEditor({
             : '更改已保存并同步至星图索引。';
 
       setSuccessMessage(dupNotice);
-      await onSaved(data.item, dupNotice);
+      await onSaved(data.item, dupNotice, options);
+      return true;
     } catch {
       setErrorMessage('保存请求失败，请检查网络连接。');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -586,611 +770,901 @@ export function ContentEditor({
   };
 
   const busy = saving || deleting || scraping;
+  const showSubtype = type === 'repo';
+  const showLanguageToggle = type !== 'tool';
+  const showSourceSection = type !== 'article';
+  const showScraperAction = type === 'external';
+  const showFaviconField = type === 'tool';
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      {/* Editor Sticky Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[rgba(10,14,24,0.8)] px-5 py-3 backdrop-blur-md">
-        <div className="flex items-center gap-2.5">
-          <span
-            className="h-2.5 w-2.5 rounded-full"
-            style={{
-              backgroundColor: selectedBodyNode?.themeColor ?? '#38BDF8',
-              boxShadow: `0 0 10px ${selectedBodyNode?.themeColor ?? '#38BDF8'}88`,
-            }}
-          />
-          <div>
-            <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-slate-400">
-              {mode === 'create'
-                ? 'NEW CELESTIAL LOG // CREATE'
-                : `EDIT RECORD // ${initialContent?.slug ?? ''}`}
-            </p>
-            <h3 className="text-sm font-medium text-slate-100">
-              {selectedBodyNode
-                ? `${selectedBodyNode.nameZh} · ${selectedBodyNode.nameEn}`
-                : celestialId}
-              <span className="ml-2 font-mono text-[11px] text-slate-500">
-                ({bodyCountMap.get(celestialId) ?? 0} 条已有记录)
-              </span>
-            </h3>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {mode === 'edit' && initialContent && !confirmingDelete && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setConfirmingDelete(true)}
-              className="inline-flex items-center gap-1.5 rounded-sm border border-rose-400/25 bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-200 transition-colors hover:border-rose-400/50 hover:bg-rose-500/20 disabled:opacity-45"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span>软删除</span>
-            </button>
-          )}
-
-          {mode === 'edit' && confirmingDelete && (
-            <div className="flex items-center gap-1.5 rounded-sm border border-rose-400/45 bg-rose-500/15 px-2.5 py-1">
-              <span className="text-xs text-rose-100">确认软删除此记录？</span>
+    <div
+      className="flex h-full flex-col overflow-hidden"
+      data-testid="content-editor"
+      data-zen-mode={effectiveZenMode ? 'true' : 'false'}
+    >
+      {/* Editor Sticky Toolbar (borderless & snugly aligned above the editor canvas) */}
+      <div className="shrink-0 bg-gradient-to-b from-[rgba(6,9,18,0.44)] to-transparent backdrop-blur-md">
+        <div
+          className={`mx-auto flex w-full flex-wrap items-center justify-between gap-3 px-5 pt-2.5 pb-1 transition-[max-width] duration-300 ease-out sm:px-8 ${
+            effectiveZenMode ? 'max-w-[1440px]' : 'max-w-[1180px]'
+          }`}
+          data-testid="editor-sticky-toolbar"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            {onCancel && (
               <button
                 type="button"
-                disabled={deleting}
-                onClick={() => void handleSoftDelete()}
-                className="rounded-sm bg-rose-500/80 px-2 py-0.5 font-mono text-[11px] text-white hover:bg-rose-500 disabled:opacity-50"
+                disabled={busy}
+                onClick={handleRequestExit}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white/[0.05] px-3 py-1.5 text-xs text-slate-300 transition-colors hover:bg-white/[0.1] hover:text-white disabled:opacity-45"
               >
-                {deleting ? 'DELETING...' : '确认'}
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>返回工作台</span>
+                {isDirty && (
+                  <span
+                    className="ml-0.5 h-1.5 w-1.5 rounded-full bg-amber-300 shadow-[0_0_6px_rgba(252,211,77,0.8)]"
+                    title="有未保存的更改"
+                  />
+                )}
               </button>
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={() => setConfirmingDelete(false)}
-                className="rounded-sm border border-white/15 px-2 py-0.5 text-[11px] text-slate-200 hover:bg-white/10"
-              >
-                取消
-              </button>
-            </div>
-          )}
-
-          {onCancel && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onCancel}
-              className="rounded-sm border border-white/10 px-3 py-1.5 text-xs text-slate-300 transition-colors hover:bg-white/5 hover:text-slate-100"
-            >
-              返回概览
-            </button>
-          )}
-
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleSave('draft')}
-            className="inline-flex items-center gap-1.5 rounded-sm border border-white/15 bg-white/5 px-3 py-1.5 text-xs text-slate-200 transition-colors hover:border-sky-300/40 hover:text-sky-100 disabled:opacity-45"
-          >
-            {saving ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Save className="h-3.5 w-3.5" />
             )}
-            <span>存为草稿</span>
-          </button>
 
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleSave('published')}
-            className="inline-flex items-center gap-1.5 rounded-sm border border-amber-200/45 bg-amber-200/15 px-3.5 py-1.5 font-mono text-xs tracking-[0.1em] text-amber-100 transition-colors hover:bg-amber-200/25 disabled:opacity-45"
-          >
-            {saving ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Check className="h-3.5 w-3.5" />
-            )}
-            <span>{status === 'published' ? '保存发布' : '发布点亮'}</span>
-          </button>
-        </div>
-      </div>
+            <div className="hidden h-4 w-px bg-white/[0.08] sm:block" />
 
-      {/* Scrollable Editor Body */}
-      <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
-        {errorMessage && (
-          <div
-            role="alert"
-            className="flex items-start justify-between gap-3 rounded-sm border border-rose-400/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200"
-          >
-            <div className="flex items-start gap-2">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" />
-              <span>{errorMessage}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setErrorMessage(null)}
-              className="text-rose-200/70 hover:text-rose-100"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
-
-        {successMessage && (
-          <div
-            role="status"
-            className="flex items-center justify-between gap-3 rounded-sm border border-emerald-400/30 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-200"
-          >
-            <div className="flex items-center gap-2">
-              <Check className="h-4 w-4 shrink-0 text-emerald-300" />
-              <span>{successMessage}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setSuccessMessage(null)}
-              className="text-emerald-200/70 hover:text-emerald-100"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
-
-        {/* Section 1: Title + Slug */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <div className="lg:col-span-7">
-            <label
-              htmlFor="editor-title"
-              className="mb-1.5 block font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400"
-            >
-              TITLE · 标题 *
-            </label>
-            <input
-              id="editor-title"
-              type="text"
-              value={title}
-              disabled={busy}
-              onChange={(event) => setTitle(event.target.value)}
-              placeholder="输入文章、外链、仓库或工具标题..."
-              className="w-full rounded-sm border border-white/15 bg-[rgba(4,6,13,0.8)] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-sky-300/50 focus:outline-none"
-            />
-          </div>
-
-          <div className="lg:col-span-5">
-            <div className="mb-1.5 flex items-center justify-between">
-              <label
-                htmlFor="editor-slug"
-                className="font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400"
-              >
-                URL SLUG（留空自动生成）
-              </label>
-              <button
-                type="button"
-                disabled={busy || !title.trim()}
-                onClick={() => {
-                  const suggested = buildClientSlugSuggestion(title);
-                  if (suggested) setSlug(suggested);
-                }}
-                className="font-mono text-[10px] uppercase tracking-wider text-sky-300/80 hover:text-sky-200 disabled:opacity-40"
-              >
-                从标题生成
-              </button>
-            </div>
-            <input
-              id="editor-slug"
-              type="text"
-              value={slug}
-              disabled={busy}
-              onChange={(event) => setSlug(event.target.value.toLowerCase())}
-              placeholder="e.g. voyager-golden-record"
-              className="w-full rounded-sm border border-white/15 bg-[rgba(4,6,13,0.8)] px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-sky-300/50 focus:outline-none"
-            />
-          </div>
-        </div>
-
-        {/* Section 2: Celestial Binding + Type + Subtype + Source Language */}
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-12">
-          {/* Celestial Body Selector */}
-          <div className="lg:col-span-4">
-            <label
-              htmlFor="editor-celestial"
-              className="mb-1.5 block font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400"
-            >
-              CELESTIAL BODY · 绑定天体（含记录数）
-            </label>
-            <CosmicSelect
-              id="editor-celestial"
-              ariaLabel="绑定天体"
-              accent="amber"
-              value={celestialId}
-              disabled={busy}
-              options={celestialSelectOptions}
-              onChange={setCelestialId}
-            />
-          </div>
-
-          {/* Content Type */}
-          <div className="lg:col-span-3">
-            <label
-              htmlFor="editor-type"
-              className="mb-1.5 block font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400"
-            >
-              CONTENT TYPE · 类型
-            </label>
-            <CosmicSelect
-              id="editor-type"
-              ariaLabel="内容类型"
-              value={type}
-              disabled={busy}
-              options={contentTypeSelectOptions}
-              onChange={(nextType) => {
-                setType(nextType);
-                if (nextType === 'repo' && !subtype) {
-                  setSubtype('github');
-                }
-              }}
-            />
-          </div>
-
-          {/* Subtype */}
-          <div className="lg:col-span-2">
-            <label
-              htmlFor="editor-subtype"
-              className="mb-1.5 block font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400"
-            >
-              SUBTYPE · 子类型
-            </label>
-            {type === 'repo' ? (
-              <CosmicSelect
-                id="editor-subtype"
-                ariaLabel="仓库子类型"
-                mono
-                value={subtype}
-                disabled={busy}
-                options={repoSubtypeSelectOptions}
-                onChange={setSubtype}
-              />
-            ) : (
-              <input
-                id="editor-subtype"
-                type="text"
-                value={subtype}
-                disabled={busy}
-                maxLength={32}
-                onChange={(event) => setSubtype(event.target.value)}
-                placeholder="选填（如 note）"
-                className="w-full rounded-sm border border-white/15 bg-[rgba(4,6,13,0.8)] px-2.5 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-sky-300/50 focus:outline-none"
-              />
-            )}
-          </div>
-
-          {/* Manual source_lang override */}
-          <div className="lg:col-span-3">
-            <span className="mb-1.5 flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400">
-              <Languages className="h-3 w-3 text-sky-300" />
-              <span>SOURCE_LANG · 语种手动修正</span>
-            </span>
-            <div className="grid grid-cols-2 gap-1.5 rounded-sm border border-white/15 bg-[rgba(4,6,13,0.85)] p-1">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setSourceLang('zh')}
-                className={`rounded-sm py-1 font-mono text-xs transition-colors ${
-                  sourceLang === 'zh'
-                    ? 'border border-amber-200/40 bg-amber-200/15 text-amber-100'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                中文 · ZH
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setSourceLang('en')}
-                className={`rounded-sm py-1 font-mono text-xs transition-colors ${
-                  sourceLang === 'en'
-                    ? 'border border-sky-300/40 bg-sky-400/15 text-sky-100'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                英文 · EN
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Section 3: Visibility, Status, Pinned, Sort Order */}
-        <div className="grid grid-cols-1 gap-4 rounded-sm border border-white/10 bg-white/[0.02] p-3.5 md:grid-cols-2 lg:grid-cols-12">
-          {/* Visibility */}
-          <div className="lg:col-span-5">
-            <label
-              htmlFor="editor-visibility"
-              className="mb-1.5 block font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400"
-            >
-              VISIBILITY · 可见粒度
-            </label>
-            <CosmicSelect
-              id="editor-visibility"
-              ariaLabel="可见粒度"
-              value={visibility}
-              disabled={busy}
-              options={visibilitySelectOptions}
-              onChange={setVisibility}
-            />
-          </div>
-
-          {/* Status */}
-          <div className="lg:col-span-3">
-            <span className="mb-1.5 block font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400">
-              STATUS · 发布状态
-            </span>
-            <div className="grid grid-cols-2 gap-1.5 rounded-sm border border-white/15 bg-[rgba(4,6,13,0.85)] p-0.5">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setStatus('draft')}
-                className={`rounded-sm py-1 font-mono text-xs transition-colors ${
-                  status === 'draft'
-                    ? 'bg-slate-600/40 text-slate-100'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                草稿 DRAFT
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setStatus('published')}
-                className={`rounded-sm py-1 font-mono text-xs transition-colors ${
-                  status === 'published'
-                    ? 'bg-emerald-500/25 text-emerald-200'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                已发布 LIVE
-              </button>
-            </div>
-          </div>
-
-          {/* Pinned */}
-          <div className="flex flex-col justify-end lg:col-span-2">
-            <label
-              className={`group flex cursor-pointer select-none items-center gap-2 rounded-sm border px-3 py-2 text-xs transition-colors ${
-                pinned
-                  ? 'border-amber-200/40 bg-amber-200/10 text-amber-100'
-                  : 'border-white/15 bg-[rgba(4,6,13,0.85)] text-slate-300 hover:border-white/25 hover:text-slate-100'
-              } ${busy ? 'cursor-not-allowed opacity-55' : ''}`}
-            >
-              <input
-                type="checkbox"
-                checked={pinned}
-                disabled={busy}
-                onChange={(event) => setPinned(event.target.checked)}
-                className="peer sr-only"
-              />
+            <div className="flex min-w-0 items-center gap-2.5">
               <span
-                aria-hidden="true"
-                className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border transition-colors peer-focus-visible:ring-1 peer-focus-visible:ring-amber-200/60 ${
-                  pinned
-                    ? 'border-amber-200/70 bg-amber-200/25 text-amber-100'
-                    : 'border-white/25 bg-[rgba(4,6,13,0.9)] text-transparent group-hover:border-white/40'
-                }`}
+                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                style={{
+                  backgroundColor: selectedBodyNode?.themeColor ?? '#38BDF8',
+                  boxShadow: `0 0 10px ${selectedBodyNode?.themeColor ?? '#38BDF8'}88`,
+                }}
+              />
+              <div className="min-w-0">
+                <p className="truncate font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400">
+                  {effectiveZenMode
+                    ? `ZEN MODE · ${selectedBodyNode ? selectedBodyNode.nameZh : celestialId}`
+                    : mode === 'create'
+                      ? 'NEW CELESTIAL LOG // CREATE'
+                      : `EDIT RECORD // ${initialContent?.slug ?? ''}`}
+                </p>
+                <h3 className="truncate text-xs font-medium text-slate-100 sm:text-sm">
+                  {effectiveZenMode ? (
+                    title.trim() || '未命名内容'
+                  ) : (
+                    <>
+                      {selectedBodyNode
+                        ? `${selectedBodyNode.nameZh} · ${selectedBodyNode.nameEn}`
+                        : celestialId}
+                      <span className="ml-2 font-mono text-[11px] text-slate-500">
+                        ({bodyCountMap.get(celestialId) ?? 0} 条记录)
+                      </span>
+                    </>
+                  )}
+                </h3>
+              </div>
+            </div>
+          </div>
+
+          <div className="mr-3 flex shrink-0 flex-wrap items-center gap-2 sm:mr-5">
+            {mode === 'edit' && initialContent && !confirmingDelete && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirmingDelete(true)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/12 px-3 py-1.5 text-xs text-rose-200 transition-colors hover:bg-rose-500/22 disabled:opacity-45"
               >
-                <Check className="h-2.5 w-2.5" strokeWidth={2.5} />
-              </span>
-              <Pin className="h-3.5 w-3.5 shrink-0 text-amber-200" />
-              <span className="whitespace-nowrap">置顶</span>
-            </label>
-          </div>
-
-          {/* Sort order */}
-          <div className="lg:col-span-2">
-            <label
-              htmlFor="editor-sort-order"
-              className="mb-1.5 block font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400"
-            >
-              SORT ORDER
-            </label>
-            <input
-              id="editor-sort-order"
-              type="number"
-              value={sortOrder}
-              disabled={busy}
-              onChange={(event) => setSortOrder(event.target.value)}
-              className="w-full rounded-sm border border-white/15 bg-[rgba(4,6,13,0.85)] px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-sky-300/50 focus:outline-none"
-            />
-          </div>
-        </div>
-
-        {/* Section 4: Source URL + One-Click Scrape + Source Name & Favicon */}
-        <div className="space-y-3 rounded-sm border border-white/10 bg-white/[0.02] p-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400">
-              <Globe className="h-3.5 w-3.5 text-sky-300" />
-              <span>SOURCE URL & EXTERNAL SCRAPER · 外链与一键抓取</span>
-            </span>
-            {fetchedAt && (
-              <span className="font-mono text-[10px] text-slate-500">
-                FETCHED_AT: {formatDateTime(fetchedAt)}
-              </span>
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>软删除</span>
+              </button>
             )}
-          </div>
 
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <input
-              id="editor-source-url"
-              type="url"
-              value={sourceUrl}
-              disabled={busy}
-              onChange={(event) => setSourceUrl(event.target.value)}
-              placeholder="https://example.com/article-or-repo"
-              className="flex-1 rounded-sm border border-white/15 bg-[rgba(4,6,13,0.85)] px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-sky-300/50 focus:outline-none"
-            />
+            {mode === 'edit' && confirmingDelete && (
+              <div className="flex items-center gap-1.5 rounded-full bg-rose-500/18 px-3 py-1">
+                <span className="text-xs text-rose-100">确认软删除此记录？</span>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => void handleSoftDelete()}
+                  className="rounded-full bg-rose-500/85 px-2.5 py-0.5 font-mono text-[11px] text-white hover:bg-rose-500 disabled:opacity-50"
+                >
+                  {deleting ? 'DELETING...' : '确认'}
+                </button>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => setConfirmingDelete(false)}
+                  className="rounded-full bg-white/[0.08] px-2.5 py-0.5 text-[11px] text-slate-200 hover:bg-white/[0.14]"
+                >
+                  取消
+                </button>
+              </div>
+            )}
+
             <button
               type="button"
-              disabled={busy || !sourceUrl.trim()}
-              onClick={() => void handleScrapeUrl()}
-              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-sm border border-sky-300/40 bg-sky-400/15 px-3.5 py-2 font-mono text-xs tracking-[0.12em] text-sky-100 transition-colors hover:bg-sky-400/25 disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              {scraping ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>SCRAPING...</span>
-                </>
-              ) : (
-                <>
-                  <Download className="h-3.5 w-3.5" />
-                  <span>一键抓取</span>
-                </>
-              )}
-            </button>
-            {sourceUrl.trim() && (
-              <a
-                href={sourceUrl.trim()}
-                target="_blank"
-                rel="noopener noreferrer"
-                title="在新标签页打开原链接"
-                className="inline-flex shrink-0 items-center justify-center rounded-sm border border-white/15 px-2.5 py-2 text-slate-300 transition-colors hover:border-white/30 hover:text-white"
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
-            )}
-          </div>
-
-          {duplicateSourceItems.length > 0 && (
-            <div className="flex items-center gap-2 rounded-sm border border-amber-300/35 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200">
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-              <span>
-                软去重提示：库中已有 {duplicateSourceItems.length} 条记录使用相同
-                URL（{duplicateSourceItems[0]?.title}）。
-              </span>
-            </div>
-          )}
-
-          {scrapeMessage && (
-            <div className="flex items-center gap-2 rounded-sm border border-sky-300/30 bg-sky-500/10 px-3 py-1.5 text-xs text-sky-200">
-              <Sparkles className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-              <span>{scrapeMessage}</span>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <div>
-              <label
-                htmlFor="editor-source-name"
-                className="mb-1 block font-mono text-[10px] uppercase tracking-[0.16em] text-slate-500"
-              >
-                SOURCE NAME · 来源站点名称
-              </label>
-              <input
-                id="editor-source-name"
-                type="text"
-                value={sourceName}
-                disabled={busy}
-                maxLength={128}
-                onChange={(event) => setSourceName(event.target.value)}
-                placeholder="例如：NASA / GitHub / Anthropic Blog"
-                className="w-full rounded-sm border border-white/10 bg-[rgba(4,6,13,0.75)] px-3 py-1.5 text-xs text-slate-200 placeholder:text-slate-600 focus:border-sky-300/40 focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="editor-favicon-url"
-                className="mb-1 block font-mono text-[10px] uppercase tracking-[0.16em] text-slate-500"
-              >
-                FAVICON URL · 工具/站点图标（选填）
-              </label>
-              <input
-                id="editor-favicon-url"
-                type="url"
-                value={faviconUrl}
-                disabled={busy}
-                onChange={(event) => setFaviconUrl(event.target.value)}
-                placeholder="https://example.com/favicon.ico"
-                className="w-full rounded-sm border border-white/10 bg-[rgba(4,6,13,0.75)] px-3 py-1.5 font-mono text-xs text-slate-200 placeholder:text-slate-600 focus:border-sky-300/40 focus:outline-none"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Section 5: Tags + Summary */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <div className="lg:col-span-5">
-            <label
-              htmlFor="editor-tags"
-              className="mb-1.5 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400"
-            >
-              <Tag className="h-3 w-3 text-amber-200" />
-              <span>TAGS · 标签（回车或逗号添加）</span>
-            </label>
-            <div className="flex min-h-[42px] flex-wrap items-center gap-1.5 rounded-sm border border-white/15 bg-[rgba(4,6,13,0.8)] px-2.5 py-1.5 focus-within:border-sky-300/50">
-              {tags.map((tag) => (
-                <span
-                  key={tag}
-                  className="inline-flex items-center gap-1 rounded-sm border border-sky-300/30 bg-sky-400/10 px-2 py-0.5 font-mono text-[11px] text-sky-100"
-                >
-                  <span>#{tag}</span>
-                  <button
-                    type="button"
-                    aria-label={`移除标签 ${tag}`}
-                    disabled={busy}
-                    onClick={() =>
-                      setTags((prev) => prev.filter((item) => item !== tag))
-                    }
-                    className="text-sky-200/70 hover:text-white"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </span>
-              ))}
-              <input
-                id="editor-tags"
-                type="text"
-                value={tagDraft}
-                disabled={busy}
-                onChange={(event) => setTagDraft(event.target.value)}
-                onKeyDown={handleTagKeyDown}
-                onBlur={() => {
-                  if (tagDraft.trim()) {
-                    addTagsFromText(tagDraft);
-                    setTagDraft('');
-                  }
-                }}
-                placeholder={tags.length === 0 ? '输入标签按 Enter...' : '添加...'}
-                className="min-w-[100px] flex-1 bg-transparent py-0.5 text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="lg:col-span-7">
-            <label
-              htmlFor="editor-summary"
-              className="mb-1.5 block font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400"
-            >
-              SUMMARY · 摘要（用于卡片、星图检索及仅公开摘要模式）
-            </label>
-            <textarea
-              id="editor-summary"
-              rows={2}
-              value={summary}
               disabled={busy}
-              onChange={(event) => setSummary(event.target.value)}
-              placeholder="用一两句话概括核心观点或用途..."
-              className="w-full resize-y rounded-sm border border-white/15 bg-[rgba(4,6,13,0.8)] px-3 py-2 text-xs leading-6 text-slate-100 placeholder:text-slate-600 focus:border-sky-300/50 focus:outline-none"
-            />
-          </div>
-        </div>
+              onClick={() => void handleSave('draft')}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] px-3.5 py-1.5 text-xs text-slate-200 transition-colors hover:bg-white/[0.12] hover:text-white disabled:opacity-45"
+            >
+              {saving ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Save className="h-3.5 w-3.5" />
+              )}
+              <span>存为草稿</span>
+            </button>
 
-        {/* Section 6: Dual-Mode Markdown Editor */}
-        <div>
-          <DualLangEditor
-            type={type}
-            language={sourceLang}
-            contentZh={contentZh}
-            contentEn={contentEn}
-            onChangeContentZh={setContentZh}
-            onChangeContentEn={setContentEn}
-            disabled={busy}
-          />
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleSave('published')}
+              className="inline-flex items-center gap-1.5 rounded-full bg-amber-200/18 px-4 py-1.5 font-mono text-xs tracking-[0.08em] text-amber-100 shadow-[0_0_16px_rgba(253,230,138,0.14)] transition-colors hover:bg-amber-200/28 disabled:opacity-45"
+            >
+              {saving ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Check className="h-3.5 w-3.5" />
+              )}
+              <span>{status === 'published' ? '保存发布' : '发布点亮'}</span>
+            </button>
+          </div>
         </div>
       </div>
+
+      {/* Scrollable Centered Full-Width Writing Canvas (expands seamlessly in Zen mode) */}
+      <div
+        className={`flex min-h-0 flex-1 flex-col ${
+          effectiveZenMode ? 'overflow-hidden' : 'overflow-y-auto'
+        }`}
+      >
+        <div
+          className={`mx-auto flex w-full flex-col px-5 transition-[max-width,padding] duration-300 ease-out sm:px-8 ${
+            effectiveZenMode
+              ? 'h-full min-h-0 max-w-[1440px] flex-1 gap-3 pt-1.5 pb-3.5'
+              : 'max-w-[1180px] gap-4 pt-1.5 pb-6'
+          }`}
+        >
+          {errorMessage && (
+            <div
+              role="alert"
+              className="flex shrink-0 items-start justify-between gap-3 rounded-2xl bg-rose-500/12 px-4 py-2.5 text-xs text-rose-200 shadow-[inset_0_1px_0_rgba(251,113,133,0.18)] backdrop-blur-md"
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" />
+                <span>{errorMessage}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setErrorMessage(null)}
+                className="text-rose-200/70 hover:text-rose-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {successMessage && (
+            <div
+              role="status"
+              className="flex shrink-0 items-center justify-between gap-3 rounded-2xl bg-emerald-500/12 px-4 py-2 text-xs text-emerald-200 shadow-[inset_0_1px_0_rgba(52,211,153,0.18)] backdrop-blur-md"
+            >
+              <div className="flex items-center gap-2">
+                <Check className="h-4 w-4 shrink-0 text-emerald-300" />
+                <span>{successMessage}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSuccessMessage(null)}
+                className="text-emerald-200/70 hover:text-emerald-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Collapsible Meta & Properties Cards (smoothly animated away in Zen mode) */}
+          <AnimatePresence initial={false}>
+            {!effectiveZenMode && (
+              <motion.div
+                key="editor-meta-cards"
+                initial={{ opacity: 0, height: 0, y: -8 }}
+                animate={{ opacity: 1, height: 'auto', y: 0 }}
+                exit={{ opacity: 0, height: 0, y: -8 }}
+                transition={{
+                  duration: reducedMotion ? 0.05 : 0.3,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                className="space-y-5 overflow-hidden"
+              >
+                {/* Card 1: Editorial Hero Title + Core Properties */}
+                <section className="rounded-2xl bg-[rgba(10,15,28,0.4)] p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-md">
+                  <div>
+                    <label htmlFor="editor-title" className="sr-only">
+                      标题
+                    </label>
+                    <input
+                      id="editor-title"
+                      type="text"
+                      value={title}
+                      disabled={busy}
+                      onChange={(event) => setTitle(event.target.value)}
+                      placeholder={
+                        type === 'tool'
+                          ? '输入常用工具名称…'
+                          : type === 'repo'
+                            ? '输入仓库名称或标题…'
+                            : type === 'external'
+                              ? '输入外链文章标题（或使用下方一键抓取）…'
+                              : '输入文章标题…'
+                      }
+                      className="w-full border-b border-white/[0.07] bg-transparent pb-3 text-xl font-normal tracking-wide text-stone-100 placeholder:text-slate-500 transition-colors focus:border-amber-200/45 focus:outline-none sm:text-2xl"
+                    />
+                  </div>
+
+                  {/* Core Classification & Publishing Controls */}
+                  <div className="mt-4 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-12">
+                    <div className="lg:col-span-3">
+                      <label
+                        htmlFor="editor-celestial"
+                        className="mb-1.5 block font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400"
+                      >
+                        CELESTIAL · 绑定天体
+                      </label>
+                      <CosmicSelect
+                        id="editor-celestial"
+                        ariaLabel="绑定天体"
+                        accent="amber"
+                        value={celestialId}
+                        disabled={busy}
+                        options={celestialSelectOptions}
+                        onChange={setCelestialId}
+                      />
+                    </div>
+
+                    <div className="lg:col-span-2">
+                      <label
+                        htmlFor="editor-type"
+                        className="mb-1.5 block font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400"
+                      >
+                        TYPE · 内容类型
+                      </label>
+                      <CosmicSelect
+                        id="editor-type"
+                        ariaLabel="内容类型"
+                        value={type}
+                        disabled={busy}
+                        options={contentTypeSelectOptions}
+                        onChange={(nextType) => {
+                          setType(nextType);
+                          if (nextType === 'repo' && !subtype) {
+                            setSubtype('github');
+                          }
+                          if (nextType === 'tool') {
+                            setSourceLang('zh');
+                          }
+                        }}
+                      />
+                    </div>
+
+                    {showSubtype && (
+                      <div className="lg:col-span-2">
+                        <label
+                          htmlFor="editor-subtype"
+                          className="mb-1.5 block font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400"
+                        >
+                          SUBTYPE · 仓库分类
+                        </label>
+                        <CosmicSelect
+                          id="editor-subtype"
+                          ariaLabel="仓库子类型"
+                          mono
+                          value={subtype}
+                          disabled={busy}
+                          options={repoSubtypeSelectOptions}
+                          onChange={setSubtype}
+                        />
+                      </div>
+                    )}
+
+                    <div className="lg:col-span-3">
+                      <label
+                        htmlFor="editor-visibility"
+                        className="mb-1.5 block font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400"
+                      >
+                        VISIBILITY · 可见粒度
+                      </label>
+                      <CosmicSelect
+                        id="editor-visibility"
+                        ariaLabel="可见粒度"
+                        value={visibility}
+                        disabled={busy}
+                        options={visibilitySelectOptions}
+                        onChange={setVisibility}
+                      />
+                    </div>
+
+                    <div className="lg:col-span-2">
+                      <span className="mb-1.5 block font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400">
+                        STATUS · 状态
+                      </span>
+                      <div className="grid grid-cols-2 gap-1 rounded-xl bg-white/[0.045] p-1">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setStatus('draft')}
+                          className={`rounded-lg py-1.5 font-mono text-[11px] transition-colors ${
+                            status === 'draft'
+                              ? 'bg-slate-400/25 text-slate-100'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          草稿
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setStatus('published')}
+                          className={`rounded-lg py-1.5 font-mono text-[11px] transition-colors ${
+                            status === 'published'
+                              ? 'bg-emerald-500/25 text-emerald-200'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          发布
+                        </button>
+                      </div>
+                    </div>
+
+                    {showLanguageToggle && !showSubtype && (
+                      <div className="lg:col-span-2">
+                        <span className="mb-1.5 flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400">
+                          <Languages className="h-3 w-3 text-sky-300" />
+                          <span>语种</span>
+                        </span>
+                        <div className="grid grid-cols-2 gap-1 rounded-xl bg-white/[0.045] p-1">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setSourceLang('zh')}
+                            className={`rounded-lg py-1.5 font-mono text-[11px] transition-colors ${
+                              sourceLang === 'zh'
+                                ? 'bg-amber-200/20 text-amber-100'
+                                : 'text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            ZH
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setSourceLang('en')}
+                            className={`rounded-lg py-1.5 font-mono text-[11px] transition-colors ${
+                              sourceLang === 'en'
+                                ? 'bg-sky-400/20 text-sky-100'
+                                : 'text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            EN
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </section>
+
+                {/* Card 2: External Link / Repo URL / Tool URL (Hidden entirely for `article`; Scraper strictly for `external`) */}
+                {showSourceSection && (
+                  <section
+                    data-testid="editor-source-section"
+                    className="space-y-3.5 rounded-2xl bg-[rgba(10,15,28,0.36)] p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.055)] backdrop-blur-md"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400">
+                        <Globe className="h-3.5 w-3.5 text-sky-300" />
+                        <span>
+                          {showScraperAction
+                            ? 'SOURCE URL & EXTERNAL SCRAPER · 外链地址与一键抓取'
+                            : type === 'repo'
+                              ? 'REPOSITORY URL · 仓库链接与来源'
+                              : 'TOOL LAUNCH URL · 工具直达地址与图标'}
+                        </span>
+                      </span>
+                      {showScraperAction && fetchedAt && (
+                        <span className="font-mono text-[10px] text-slate-500">
+                          FETCHED_AT: {formatDateTime(fetchedAt)}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <input
+                        id="editor-source-url"
+                        type="url"
+                        value={sourceUrl}
+                        disabled={busy}
+                        onChange={(event) => setSourceUrl(event.target.value)}
+                        placeholder={
+                          type === 'repo'
+                            ? 'https://github.com/owner/repo'
+                            : type === 'tool'
+                              ? 'https://tool.example.com'
+                              : 'https://example.com/article'
+                        }
+                        className="flex-1 rounded-xl bg-white/[0.045] px-3.5 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.06] transition-all focus:bg-white/[0.07] focus:ring-sky-300/35 focus:outline-none"
+                      />
+
+                      {showScraperAction && (
+                        <button
+                          type="button"
+                          data-testid="editor-scrape-button"
+                          disabled={busy || !sourceUrl.trim()}
+                          onClick={() => void handleScrapeUrl()}
+                          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-sky-400/18 px-4 py-2 font-mono text-xs tracking-[0.1em] text-sky-100 transition-colors hover:bg-sky-400/28 disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          {scraping ? (
+                            <>
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              <span>SCRAPING...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Download className="h-3.5 w-3.5" />
+                              <span>一键抓取</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+
+                      {sourceUrl.trim() && (
+                        <a
+                          href={sourceUrl.trim()}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="在新标签页打开原链接"
+                          className="inline-flex shrink-0 items-center justify-center rounded-full bg-white/[0.05] px-3 py-2 text-slate-300 transition-colors hover:bg-white/[0.1] hover:text-white"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      )}
+                    </div>
+
+                    {duplicateSourceItems.length > 0 && (
+                      <div className="flex items-center gap-2 rounded-xl bg-amber-500/12 px-3.5 py-2 text-xs text-amber-200">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          软去重提示：库中已有 {duplicateSourceItems.length} 条记录使用相同
+                          URL（{duplicateSourceItems[0]?.title}）。
+                        </span>
+                      </div>
+                    )}
+
+                    {showScraperAction && scrapeMessage && (
+                      <div className="flex items-center gap-2 rounded-xl bg-sky-500/12 px-3.5 py-2 text-xs text-sky-200">
+                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+                        <span>{scrapeMessage}</span>
+                      </div>
+                    )}
+
+                    <div
+                      className={`grid grid-cols-1 gap-3 ${
+                        showFaviconField ? 'md:grid-cols-2' : ''
+                      }`}
+                    >
+                      <div>
+                        <label
+                          htmlFor="editor-source-name"
+                          className="mb-1.5 block font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400"
+                        >
+                          SOURCE NAME · 来源站点名称（选填）
+                        </label>
+                        <input
+                          id="editor-source-name"
+                          type="text"
+                          value={sourceName}
+                          disabled={busy}
+                          maxLength={128}
+                          onChange={(event) => setSourceName(event.target.value)}
+                          placeholder={
+                            type === 'repo'
+                              ? '例如：GitHub / HuggingFace'
+                              : type === 'tool'
+                                ? '例如：开发效率 / AI 工具'
+                                : '例如：NASA / Anthropic Blog'
+                          }
+                          className="w-full rounded-xl bg-white/[0.045] px-3.5 py-2 text-xs text-slate-200 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.06] transition-all focus:bg-white/[0.07] focus:ring-sky-300/35 focus:outline-none"
+                        />
+                      </div>
+
+                      {showFaviconField && (
+                        <div>
+                          <label
+                            htmlFor="editor-favicon-url"
+                            className="mb-1.5 block font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400"
+                          >
+                            FAVICON URL · 工具图标地址（选填）
+                          </label>
+                          <input
+                            id="editor-favicon-url"
+                            type="url"
+                            value={faviconUrl}
+                            disabled={busy}
+                            onChange={(event) => setFaviconUrl(event.target.value)}
+                            placeholder="https://example.com/favicon.ico"
+                            className="w-full rounded-xl bg-white/[0.045] px-3.5 py-2 font-mono text-xs text-slate-200 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.06] transition-all focus:bg-white/[0.07] focus:ring-sky-300/35 focus:outline-none"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </section>
+                )}
+
+                {/* Card 3: Refined Metadata Panel (Tags, Slug, Pinned, Sort Order | Summary) */}
+                <section className="grid grid-cols-1 gap-5 rounded-2xl bg-[rgba(10,15,28,0.36)] p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.055)] backdrop-blur-md lg:grid-cols-12">
+                  {/* Left Column: Tags + Slug + Pinned/Sort/Lang(repo) */}
+                  <div className="space-y-3.5 lg:col-span-6">
+                    <div>
+                      <label
+                        htmlFor="editor-tags"
+                        className="mb-1.5 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400"
+                      >
+                        <Tag className="h-3 w-3 text-amber-200" />
+                        <span>TAGS · 标签（回车或逗号添加）</span>
+                      </label>
+                      <div className="flex min-h-[40px] flex-wrap items-center gap-1.5 rounded-xl bg-white/[0.045] px-3 py-1.5 ring-1 ring-inset ring-white/[0.06] transition-all focus-within:bg-white/[0.07] focus-within:ring-sky-300/35">
+                        {tags.map((tag) => (
+                          <span
+                            key={tag}
+                            className="inline-flex items-center gap-1 rounded-full bg-sky-400/14 px-2.5 py-0.5 font-mono text-[11px] text-sky-100"
+                          >
+                            <span>#{tag}</span>
+                            <button
+                              type="button"
+                              aria-label={`移除标签 ${tag}`}
+                              disabled={busy}
+                              onClick={() =>
+                                setTags((prev) => prev.filter((item) => item !== tag))
+                              }
+                              className="text-sky-200/70 hover:text-white"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </span>
+                        ))}
+                        <input
+                          id="editor-tags"
+                          type="text"
+                          value={tagDraft}
+                          disabled={busy}
+                          onChange={(event) => setTagDraft(event.target.value)}
+                          onKeyDown={handleTagKeyDown}
+                          onBlur={() => {
+                            if (tagDraft.trim()) {
+                              addTagsFromText(tagDraft);
+                              setTagDraft('');
+                            }
+                          }}
+                          placeholder={tags.length === 0 ? '输入标签按 Enter…' : '添加…'}
+                          className="min-w-[90px] flex-1 bg-transparent py-0.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+                      <div className="sm:col-span-6">
+                        <div className="mb-1.5 flex items-center justify-between">
+                          <label
+                            htmlFor="editor-slug"
+                            className="font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400"
+                          >
+                            URL SLUG
+                          </label>
+                          <button
+                            type="button"
+                            disabled={busy || !title.trim()}
+                            onClick={() => {
+                              const suggested = buildClientSlugSuggestion(title);
+                              if (suggested) setSlug(suggested);
+                            }}
+                            className="font-mono text-[10px] text-sky-300/80 hover:text-sky-200 disabled:opacity-40"
+                          >
+                            自动生成
+                          </button>
+                        </div>
+                        <input
+                          id="editor-slug"
+                          type="text"
+                          value={slug}
+                          disabled={busy}
+                          onChange={(event) => setSlug(event.target.value.toLowerCase())}
+                          placeholder="留空自动生成"
+                          className="w-full rounded-xl bg-white/[0.045] px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.06] transition-all focus:bg-white/[0.07] focus:ring-sky-300/35 focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-3">
+                        <label
+                          htmlFor="editor-sort-order"
+                          className="mb-1.5 block font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400"
+                        >
+                          SORT
+                        </label>
+                        <div className="flex items-center overflow-hidden rounded-xl bg-white/[0.045] ring-1 ring-inset ring-white/[0.06] transition-all focus-within:bg-white/[0.07] focus-within:ring-sky-300/35">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            aria-label="减小排序权重"
+                            onClick={() => {
+                              const current = Number.parseInt(
+                                sortOrder.trim() || '0',
+                                10
+                              );
+                              const next = Number.isFinite(current)
+                                ? Math.max(-100_000, current - 1)
+                                : 0;
+                              setSortOrder(String(next));
+                            }}
+                            className="flex h-8 w-7 shrink-0 items-center justify-center text-slate-400 transition-colors hover:bg-white/[0.08] hover:text-slate-100 disabled:opacity-40"
+                          >
+                            <Minus className="h-3 w-3" />
+                          </button>
+                          <input
+                            id="editor-sort-order"
+                            type="number"
+                            inputMode="numeric"
+                            value={sortOrder}
+                            disabled={busy}
+                            onChange={(event) => setSortOrder(event.target.value)}
+                            className="h-8 w-full min-w-0 bg-transparent text-center font-mono text-xs text-slate-100 [appearance:textfield] focus:outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                          />
+                          <button
+                            type="button"
+                            disabled={busy}
+                            aria-label="增大排序权重"
+                            onClick={() => {
+                              const current = Number.parseInt(
+                                sortOrder.trim() || '0',
+                                10
+                              );
+                              const next = Number.isFinite(current)
+                                ? Math.min(100_000, current + 1)
+                                : 0;
+                              setSortOrder(String(next));
+                            }}
+                            className="flex h-8 w-7 shrink-0 items-center justify-center text-slate-400 transition-colors hover:bg-white/[0.08] hover:text-slate-100 disabled:opacity-40"
+                          >
+                            <Plus className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col justify-end sm:col-span-3">
+                        <label
+                          className={`group flex cursor-pointer select-none items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs transition-colors ${
+                            pinned
+                              ? 'bg-amber-200/18 text-amber-100 shadow-[0_0_12px_rgba(253,230,138,0.12)]'
+                              : 'bg-white/[0.045] text-slate-300 hover:bg-white/[0.08] hover:text-slate-100'
+                          } ${busy ? 'cursor-not-allowed opacity-55' : ''}`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={pinned}
+                            disabled={busy}
+                            onChange={(event) => setPinned(event.target.checked)}
+                            className="peer sr-only"
+                          />
+                          <Pin className="h-3 w-3 shrink-0 text-amber-200" />
+                          <span className="whitespace-nowrap">置顶</span>
+                        </label>
+                      </div>
+                    </div>
+
+                    {showSubtype && showLanguageToggle && (
+                      <div className="flex items-center justify-between gap-3 border-t border-white/[0.06] pt-3">
+                        <span className="flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400">
+                          <Languages className="h-3 w-3 text-sky-300" />
+                          <span>SOURCE_LANG · 内容语种</span>
+                        </span>
+                        <div className="inline-grid grid-cols-2 gap-1 rounded-full bg-white/[0.05] p-0.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setSourceLang('zh')}
+                            className={`rounded-full px-3 py-0.5 font-mono text-[11px] transition-colors ${
+                              sourceLang === 'zh'
+                                ? 'bg-amber-200/20 text-amber-100'
+                                : 'text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            中文 · ZH
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setSourceLang('en')}
+                            className={`rounded-full px-3 py-0.5 font-mono text-[11px] transition-colors ${
+                              sourceLang === 'en'
+                                ? 'bg-sky-400/20 text-sky-100'
+                                : 'text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            英文 · EN
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Right Column: Summary */}
+                  <div className="flex flex-col lg:col-span-6">
+                    <label
+                      htmlFor="editor-summary"
+                      className="mb-1.5 block font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400"
+                    >
+                      SUMMARY · 摘要（用于账簿预览、星图检索与仅公开摘要模式）
+                    </label>
+                    <textarea
+                      id="editor-summary"
+                      rows={4}
+                      value={summary}
+                      disabled={busy}
+                      onChange={(event) => setSummary(event.target.value)}
+                      placeholder={
+                        type === 'tool'
+                          ? '简短描述该工具的核心用途与亮点…'
+                          : '用一两句话概括核心观点、脉络或背景…'
+                      }
+                      className="min-h-[98px] w-full flex-1 resize-y rounded-xl bg-white/[0.045] px-3.5 py-2.5 text-xs leading-6 text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.06] transition-all focus:bg-white/[0.07] focus:ring-sky-300/35 focus:outline-none"
+                    />
+                  </div>
+                </section>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Card 4: Markdown Editor with Live TOC Preview & Zen Mode (Compact note textarea for `tool`) */}
+          {type === 'tool' ? (
+            <section className="rounded-2xl bg-[rgba(10,15,28,0.38)] p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-md">
+              <label
+                htmlFor="editor-tool-notes"
+                className="mb-1.5 block font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400"
+              >
+                NOTES · 工具使用备注（选填，支持 Markdown）
+              </label>
+              <textarea
+                id="editor-tool-notes"
+                rows={5}
+                value={contentZh}
+                disabled={busy}
+                onChange={(event) => setContentZh(event.target.value)}
+                placeholder="可记录常用快捷键、账号提示或使用技巧…"
+                className="w-full resize-y rounded-xl bg-white/[0.045] px-3.5 py-2.5 font-mono text-xs leading-6 text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.06] transition-all focus:bg-white/[0.07] focus:ring-sky-300/35 focus:outline-none"
+              />
+            </section>
+          ) : (
+            <section
+              className={`rounded-2xl bg-[rgba(10,15,28,0.44)] p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.065)] backdrop-blur-md transition-all duration-300 ${
+                effectiveZenMode ? 'flex min-h-0 flex-1 flex-col' : ''
+              }`}
+            >
+              <DualLangEditor
+                type={type}
+                language={sourceLang}
+                contentZh={contentZh}
+                contentEn={contentEn}
+                onChangeContentZh={setContentZh}
+                onChangeContentEn={setContentEn}
+                disabled={busy}
+                zenMode={effectiveZenMode}
+                onToggleZenMode={() => setZenMode((prev) => !prev)}
+              />
+            </section>
+          )}
+        </div>
+      </div>
+
+      {/* Unsaved Changes Leave Confirmation Modal */}
+      <AnimatePresence>
+        {leaveConfirmOpen && (
+          <motion.div
+            key="unsaved-leave-modal"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: reducedMotion ? 0.05 : 0.18 }}
+            className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="unsaved-dialog-title"
+            data-testid="unsaved-leave-dialog"
+            onClick={(event) => {
+              if (event.target === event.currentTarget && !saving) {
+                setLeaveConfirmOpen(false);
+              }
+            }}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: reducedMotion ? 0.05 : 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="w-full max-w-md rounded-2xl bg-[rgba(10,15,28,0.92)] p-6 shadow-[0_24px_64px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.1)] backdrop-blur-xl"
+            >
+              <div className="flex items-start gap-3">
+                <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-300/12 text-amber-200">
+                  <AlertTriangle className="h-4 w-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h4
+                    id="unsaved-dialog-title"
+                    className="text-sm font-medium text-stone-100"
+                  >
+                    有尚未保存的更改
+                  </h4>
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+                    {isEditingPublished
+                      ? `当前已发布内容「${title.trim() || initialContent?.title || '未命名内容'}」存在未保存的修改，退出前是否保存并发布？`
+                      : mode === 'create'
+                        ? '当前新建内容尚未保存，退出前是否存为草稿？'
+                        : `当前草稿「${title.trim() || initialContent?.title || '未命名内容'}」存在未保存的修改，退出前是否存为草稿？`}
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setLeaveConfirmOpen(false)}
+                  className="rounded-full bg-white/[0.06] px-3.5 py-1.5 text-xs text-slate-300 transition-colors hover:bg-white/[0.12] hover:text-white disabled:opacity-45"
+                >
+                  继续编辑
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    setLeaveConfirmOpen(false);
+                    onCancel?.();
+                  }}
+                  className="rounded-full bg-rose-500/15 px-3.5 py-1.5 text-xs text-rose-200 transition-colors hover:bg-rose-500/25 disabled:opacity-45"
+                >
+                  放弃修改离开
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={async () => {
+                    const targetStatus: ContentStatus = isEditingPublished
+                      ? 'published'
+                      : 'draft';
+                    const ok = await handleSave(targetStatus, {
+                      exitAfterSave: true,
+                    });
+                    setLeaveConfirmOpen(false);
+                    if (!ok) {
+                      return;
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium transition-colors disabled:opacity-45 ${
+                    isEditingPublished
+                      ? 'bg-amber-200/20 text-amber-100 shadow-[0_0_16px_rgba(253,230,138,0.14)] hover:bg-amber-200/30'
+                      : 'bg-sky-400/20 text-sky-100 shadow-[0_0_16px_rgba(56,189,248,0.14)] hover:bg-sky-400/30'
+                  }`}
+                >
+                  {saving ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : isEditingPublished ? (
+                    <Check className="h-3.5 w-3.5" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}
+                  <span>{isEditingPublished ? '保存发布' : '存为草稿'}</span>
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

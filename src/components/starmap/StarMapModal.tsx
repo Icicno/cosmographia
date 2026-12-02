@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Compass, Terminal, X } from 'lucide-react';
+import { BookOpen, Compass, Terminal, X } from 'lucide-react';
 import { CELESTIAL_CATALOG, getCelestialById } from '@/data/celestialCatalog';
+import type { ConstellationDef } from '@/data/constellations';
 import { useCosmicStore } from '@/store/useCosmicStore';
 import type { CelestialNode, CosmicIndexItem, ViewMode } from '@/types/cosmic';
 import {
@@ -32,6 +33,7 @@ function bodyBelongsToView(body: CelestialNode, view: ViewMode): boolean {
 function StarMapModalContent() {
   const viewMode = useCosmicStore((s) => s.viewMode);
   const selectedBodyId = useCosmicStore((s) => s.selectedBodyId);
+  const contentModeEnabled = useCosmicStore((s) => s.contentModeEnabled);
   const indexItems = useCosmicStore((s) => s.indexItems);
   const indexLoaded = useCosmicStore((s) => s.indexLoaded);
   const indexLoading = useCosmicStore((s) => s.indexLoading);
@@ -39,6 +41,7 @@ function StarMapModalContent() {
   const reducedMotion = useCosmicStore((s) => s.reducedMotion);
 
   const setStarMapOpen = useCosmicStore((s) => s.setStarMapOpen);
+  const toggleContentMode = useCosmicStore((s) => s.toggleContentMode);
   const selectBody = useCosmicStore((s) => s.selectBody);
   const requestViewTransition = useCosmicStore((s) => s.requestViewTransition);
   const setActiveContentTab = useCosmicStore((s) => s.setActiveContentTab);
@@ -203,6 +206,42 @@ function StarMapModalContent() {
     [navigateToTarget]
   );
 
+  const handleWarpToScale = useCallback(
+    (targetView: ViewMode) => {
+      setStarMapOpen(false);
+      if (targetView !== viewMode) {
+        requestViewTransition({ viewMode: targetView, celestialId: null });
+      }
+    },
+    [requestViewTransition, setStarMapOpen, viewMode]
+  );
+
+  const handleSelectConstellationFromMap = useCallback(
+    (constellation: ConstellationDef) => {
+      setStarMapOpen(false);
+      const dispatchFocus = () => {
+        if (typeof window === 'undefined') return;
+        window.dispatchEvent(
+          new CustomEvent('cosmographia:focus-constellation', {
+            detail: {
+              id: constellation.id,
+              raHours: constellation.center[0],
+              decDeg: constellation.center[1],
+            },
+          })
+        );
+      };
+
+      if (viewMode !== 'deep_space') {
+        requestViewTransition({ viewMode: 'deep_space', celestialId: null });
+        window.setTimeout(dispatchFocus, reducedMotion ? 120 : 880);
+      } else {
+        dispatchFocus();
+      }
+    },
+    [reducedMotion, requestViewTransition, setStarMapOpen, viewMode]
+  );
+
   const handleAdminTrigger = useCallback(() => {
     setStarMapOpen(false);
     if (isAdminAuthenticated) {
@@ -250,11 +289,15 @@ function StarMapModalContent() {
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h2 className="truncate font-mono text-xs font-medium uppercase tracking-[0.26em] text-slate-100">
-                  STAR MAP // 星图与全局检索
+                  {contentModeEnabled
+                    ? 'STAR MAP // 星图与全局检索'
+                    : 'STAR MAP // 宇宙星图概览'}
                 </h2>
               </div>
               <p className="hidden font-mono text-[10px] tracking-[0.16em] text-slate-400 sm:block">
-                {CELESTIAL_CATALOG.length} CELESTIAL COORDINATES · {indexItems.length} INDEXED RECORDS
+                {contentModeEnabled
+                  ? `${CELESTIAL_CATALOG.length} CELESTIAL COORDINATES · ${indexItems.length} INDEXED RECORDS`
+                  : `${CELESTIAL_CATALOG.length} CELESTIAL COORDINATES · OBSERVATORY ATLAS`}
               </p>
             </div>
           </div>
@@ -275,26 +318,32 @@ function StarMapModalContent() {
           </div>
         </header>
 
-        {/* Main 35% / 65% Split Content */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[35%_65%]">
-          <SearchSidebar
-            query={query}
-            onQueryChange={setQuery}
-            typeFilter={typeFilter}
-            onTypeFilterChange={setTypeFilter}
-            regionFilter={regionFilter}
-            onRegionFilterChange={handleRegionFilterChange}
-            searchState={searchState}
-            indexLoading={indexLoading}
-            totalIndexCount={indexItems.length}
-            bodyCountMap={bodyCountMap}
-            hoveredBodyId={hoveredBodyId}
-            selectedBodyId={selectedBodyId}
-            onHoverBody={handleSidebarHoverBody}
-            onSelectContent={handleSelectContent}
-            onSelectBody={handleSelectBodyFromSidebar}
-            onResetFilters={handleResetFilters}
-          />
+        {/* Main Layout: Full-width Star Map in Astronomy Mode; 35% / 65% Split in Content Display Mode */}
+        <div
+          className={`grid min-h-0 flex-1 grid-cols-1 ${
+            contentModeEnabled ? 'lg:grid-cols-[35%_65%]' : ''
+          }`}
+        >
+          {contentModeEnabled ? (
+            <SearchSidebar
+              query={query}
+              onQueryChange={setQuery}
+              typeFilter={typeFilter}
+              onTypeFilterChange={setTypeFilter}
+              regionFilter={regionFilter}
+              onRegionFilterChange={handleRegionFilterChange}
+              searchState={searchState}
+              indexLoading={indexLoading}
+              totalIndexCount={indexItems.length}
+              bodyCountMap={bodyCountMap}
+              hoveredBodyId={hoveredBodyId}
+              selectedBodyId={selectedBodyId}
+              onHoverBody={handleSidebarHoverBody}
+              onSelectContent={handleSelectContent}
+              onSelectBody={handleSelectBodyFromSidebar}
+              onResetFilters={handleResetFilters}
+            />
+          ) : null}
 
           <VectorStarMap
             activeView={activeMapView}
@@ -302,45 +351,77 @@ function StarMapModalContent() {
             onChangeView={setActiveMapView}
             hoveredBodyId={hoveredBodyId}
             selectedBodyId={selectedBodyId}
-            matchedBodyIds={searchState.matchedBodyIds}
+            matchedBodyIds={
+              contentModeEnabled ? searchState.matchedBodyIds : new Set<string>()
+            }
             bodyCountMap={bodyCountMap}
+            contentModeEnabled={contentModeEnabled}
             reducedMotion={reducedMotion}
             onHoverBody={setHoveredBodyId}
             onSelectBody={handleSelectBodyFromMap}
+            onWarpToScale={handleWarpToScale}
+            onSelectConstellation={handleSelectConstellationFromMap}
           />
         </div>
 
-        {/* Footer Bar with Minimal Fallback Admin Trigger Icon at Bottom-Right */}
+        {/* Footer Bar with Minimal Fallback Content Mode (V·V) & Admin (C·C) Triggers */}
         <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-white/10 bg-[rgba(6,9,16,0.72)] px-4 py-2">
           <div className="flex items-center gap-3 font-mono text-[10px] tracking-[0.14em] text-slate-500">
             <span>COSMOGRAPHIA // ASTROMETRY CONSOLE</span>
             <span className="hidden sm:inline text-slate-600">|</span>
             <span className="hidden sm:inline text-slate-400/80">
-              悬停词条脉冲定位 · 点击即刻跨星域跃迁
+              {contentModeEnabled
+                ? '悬停词条脉冲定位 · 点击即刻跨星域跃迁'
+                : '悬停天体查看坐标 · 点击即刻跨星域跃迁'}
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={handleAdminTrigger}
-            aria-label={
-              isAdminAuthenticated
-                ? '打开指挥官控制台'
-                : '进入管理员身份验证'
-            }
-            title="COSMOGRAPHIA // COMMANDER CONSOLE (c c)"
-            data-testid="starmap-admin-trigger"
-            className={`inline-flex items-center gap-1.5 rounded-sm border px-2 py-1 font-mono text-[10px] uppercase tracking-[0.16em] transition-colors ${
-              isAdminAuthenticated
-                ? 'border-amber-200/35 bg-amber-200/10 text-amber-200 hover:border-amber-200/60 hover:bg-amber-200/15'
-                : 'border-white/8 bg-transparent text-slate-500/80 hover:border-white/20 hover:bg-white/[0.04] hover:text-slate-300'
-            }`}
-          >
-            <Terminal className="h-3 w-3" aria-hidden="true" />
-            <span className="hidden sm:inline">
-              {isAdminAuthenticated ? 'CMD' : 'C·C'}
-            </span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={toggleContentMode}
+              aria-pressed={contentModeEnabled}
+              aria-label={
+                contentModeEnabled
+                  ? '关闭内容展示模式，返回纯天文探索'
+                  : '切换至内容展示模式'
+              }
+              title="切换内容展示模式 (v v)"
+              data-testid="starmap-content-mode-trigger"
+              className={`inline-flex items-center gap-1.5 rounded-sm border px-2 py-1 font-mono text-[10px] uppercase tracking-[0.16em] transition-colors ${
+                contentModeEnabled
+                  ? 'border-amber-200/40 bg-amber-200/12 text-amber-200 hover:border-amber-200/65 hover:bg-amber-200/18'
+                  : 'border-white/8 bg-transparent text-slate-500/80 hover:border-white/20 hover:bg-white/[0.04] hover:text-slate-300'
+              }`}
+            >
+              <BookOpen className="h-3 w-3" aria-hidden="true" />
+              <span className="hidden sm:inline">
+                {contentModeEnabled ? 'ARCHIVE' : 'V·V'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleAdminTrigger}
+              aria-label={
+                isAdminAuthenticated
+                  ? '打开指挥官控制台'
+                  : '进入管理员身份验证'
+              }
+              title="COSMOGRAPHIA // COMMANDER CONSOLE (c c)"
+              data-testid="starmap-admin-trigger"
+              className={`inline-flex items-center gap-1.5 rounded-sm border px-2 py-1 font-mono text-[10px] uppercase tracking-[0.16em] transition-colors ${
+                isAdminAuthenticated
+                  ? 'border-amber-200/35 bg-amber-200/10 text-amber-200 hover:border-amber-200/60 hover:bg-amber-200/15'
+                  : 'border-white/8 bg-transparent text-slate-500/80 hover:border-white/20 hover:bg-white/[0.04] hover:text-slate-300'
+              }`}
+            >
+              <Terminal className="h-3 w-3" aria-hidden="true" />
+              <span className="hidden sm:inline">
+                {isAdminAuthenticated ? 'CMD' : 'C·C'}
+              </span>
+            </button>
+          </div>
         </footer>
       </motion.div>
     </motion.div>

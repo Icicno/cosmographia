@@ -10,12 +10,16 @@ import {
   type ComponentPropsWithoutRef,
   type DragEvent,
   type ImgHTMLAttributes,
+  type ReactNode,
+  type RefObject,
 } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   Bold,
   Check,
+  ChevronDown,
+  ChevronUp,
   Code,
   Columns2,
   Eye,
@@ -24,11 +28,19 @@ import {
   Italic,
   Link2,
   List,
+  ListTree,
   Loader2,
+  Maximize2,
+  Minimize2,
   PenLine,
   Quote,
   Upload,
 } from 'lucide-react';
+import {
+  extractMarkdownHeadings,
+  scrollToTocHeading,
+  slugifyHeading,
+} from '@/lib/markdownToc';
 import type { ContentLanguage, ContentType } from '@/types/cosmic';
 
 interface UploadSuccessResponse {
@@ -51,6 +63,8 @@ export interface DualLangEditorProps {
   onChangeContentZh: (value: string) => void;
   onChangeContentEn: (value: string) => void;
   disabled?: boolean;
+  zenMode?: boolean;
+  onToggleZenMode?: () => void;
 }
 
 type ActivePaneTarget = 'zh' | 'en';
@@ -96,39 +110,89 @@ function extractImageFiles(files: FileList | null | undefined): File[] {
   return result;
 }
 
+function extractPreviewNodeText(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') {
+    return String(node);
+  }
+  if (Array.isArray(node)) {
+    return node.map(extractPreviewNodeText).join('');
+  }
+  if (node && typeof node === 'object' && 'props' in node) {
+    const props = (node as { props?: { children?: ReactNode } }).props;
+    return extractPreviewNodeText(props?.children);
+  }
+  return '';
+}
+
 function MarkdownPreview({
   markdown,
   emptyHint,
+  scrollContainerRef,
 }: {
   markdown: string;
   emptyHint: string;
+  scrollContainerRef?: RefObject<HTMLDivElement | null>;
 }) {
+  const [tocOpen, setTocOpen] = useState(true);
+  const headings = useMemo(
+    () => extractMarkdownHeadings(markdown, 'preview-toc'),
+    [markdown]
+  );
+
   const components = useMemo<Components>(
     () => ({
-      h1: ({ children, ...props }: ComponentPropsWithoutRef<'h1'>) => (
-        <h1
-          {...props}
-          className="mb-4 mt-6 border-b border-white/10 pb-2 text-xl font-semibold tracking-tight text-slate-100 first:mt-0"
-        >
-          {children}
-        </h1>
-      ),
-      h2: ({ children, ...props }: ComponentPropsWithoutRef<'h2'>) => (
-        <h2
-          {...props}
-          className="mb-3 mt-5 border-b border-white/10 pb-1.5 text-lg font-semibold text-slate-100 first:mt-0"
-        >
-          {children}
-        </h2>
-      ),
-      h3: ({ children, ...props }: ComponentPropsWithoutRef<'h3'>) => (
-        <h3
-          {...props}
-          className="mb-2 mt-4 text-base font-semibold text-slate-100 first:mt-0"
-        >
-          {children}
-        </h3>
-      ),
+      h1: ({ children, ...props }: ComponentPropsWithoutRef<'h1'>) => {
+        const id = slugifyHeading(extractPreviewNodeText(children), 'preview-toc');
+        return (
+          <h1
+            {...props}
+            id={id}
+            data-toc-heading="true"
+            className="mb-4 mt-6 scroll-mt-4 border-b border-white/10 pb-2 text-xl font-semibold tracking-tight text-slate-100 first:mt-0"
+          >
+            {children}
+          </h1>
+        );
+      },
+      h2: ({ children, ...props }: ComponentPropsWithoutRef<'h2'>) => {
+        const id = slugifyHeading(extractPreviewNodeText(children), 'preview-toc');
+        return (
+          <h2
+            {...props}
+            id={id}
+            data-toc-heading="true"
+            className="mb-3 mt-5 scroll-mt-4 border-b border-white/10 pb-1.5 text-lg font-semibold text-slate-100 first:mt-0"
+          >
+            {children}
+          </h2>
+        );
+      },
+      h3: ({ children, ...props }: ComponentPropsWithoutRef<'h3'>) => {
+        const id = slugifyHeading(extractPreviewNodeText(children), 'preview-toc');
+        return (
+          <h3
+            {...props}
+            id={id}
+            data-toc-heading="true"
+            className="mb-2 mt-4 scroll-mt-4 text-base font-semibold text-slate-100 first:mt-0"
+          >
+            {children}
+          </h3>
+        );
+      },
+      h4: ({ children, ...props }: ComponentPropsWithoutRef<'h4'>) => {
+        const id = slugifyHeading(extractPreviewNodeText(children), 'preview-toc');
+        return (
+          <h4
+            {...props}
+            id={id}
+            data-toc-heading="true"
+            className="mb-1.5 mt-3.5 scroll-mt-4 font-mono text-sm font-medium text-slate-200 first:mt-0"
+          >
+            {children}
+          </h4>
+        );
+      },
       p: ({ children, ...props }: ComponentPropsWithoutRef<'p'>) => (
         <p {...props} className="my-3 text-sm leading-7 text-slate-300">
           {children}
@@ -263,6 +327,62 @@ function MarkdownPreview({
 
   return (
     <div className="prose-cosmos">
+      {/* Live Article Outline Preview */}
+      {headings.length > 0 && (
+        <nav
+          aria-label="文章目录预览"
+          data-testid="editor-preview-toc"
+          className="mb-5 rounded-lg border border-white/[0.1] bg-[rgba(8,12,22,0.68)]"
+        >
+          <button
+            type="button"
+            onClick={() => setTocOpen((prev) => !prev)}
+            className="flex w-full items-center justify-between px-3 py-2 text-left"
+          >
+            <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-amber-200/85">
+              <ListTree className="h-3.5 w-3.5" />
+              <span>TOC PREVIEW · 目录预览 ({headings.length})</span>
+            </span>
+            {tocOpen ? (
+              <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+            )}
+          </button>
+          {tocOpen && (
+            <ol className="max-h-44 space-y-0.5 overflow-y-auto border-t border-white/[0.08] px-2.5 py-2">
+              {headings.map((heading) => (
+                <li
+                  key={`${heading.id}-${heading.index}`}
+                  style={{ paddingLeft: `${heading.relativeDepth * 14}px` }}
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      scrollToTocHeading(
+                        scrollContainerRef?.current ?? null,
+                        heading,
+                        false
+                      )
+                    }
+                    className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-white/[0.05] hover:text-amber-100 ${
+                      heading.relativeDepth === 0
+                        ? 'font-medium text-slate-200'
+                        : 'text-slate-400'
+                    }`}
+                  >
+                    <span className="font-mono text-[10px] text-slate-600">
+                      {'#'.repeat(heading.level)}
+                    </span>
+                    <span className="truncate">{heading.text}</span>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          )}
+        </nav>
+      )}
+
       {/* Strictly remark-gfm only; raw HTML parsing is disabled for XSS safety. */}
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
         {markdown}
@@ -279,6 +399,8 @@ export function DualLangEditor({
   onChangeContentZh,
   onChangeContentEn,
   disabled = false,
+  zenMode = false,
+  onToggleZenMode,
 }: DualLangEditorProps) {
   const isBilingualMode = type === 'external' && language === 'en';
 
@@ -512,12 +634,20 @@ export function DualLangEditor({
     ? activeTarget
     : 'zh';
 
+  const paneHeightClass = zenMode
+    ? 'h-full min-h-0 flex-1'
+    : 'h-[560px]';
+
   return (
-    <div className="flex flex-col rounded-sm border border-white/10 bg-[rgba(6,9,16,0.72)]">
+    <div
+      className={`flex flex-col overflow-hidden rounded-2xl bg-[rgba(8,12,24,0.44)] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-md transition-all duration-300 ${
+        zenMode ? 'h-full min-h-0 flex-1' : ''
+      }`}
+    >
       {/* Editor top bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-white/[0.02] px-3 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.015] px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 inline-flex items-center gap-1.5 rounded-sm border border-sky-300/30 bg-sky-400/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.16em] text-sky-200">
+          <span className="mr-1 inline-flex items-center gap-1.5 rounded-full bg-sky-400/10 px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.16em] text-sky-200">
             <Columns2 className="h-3 w-3" />
             {isBilingualMode ? 'BILINGUAL SYNC · EN → ZH' : 'DUAL PANE · MARKDOWN'}
           </span>
@@ -539,7 +669,7 @@ export function DualLangEditor({
                       tool.placeholder
                     )
                   }
-                  className="rounded-sm p-1.5 text-slate-400 transition-colors hover:bg-white/5 hover:text-slate-100 disabled:opacity-40"
+                  className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/[0.07] hover:text-slate-100 disabled:opacity-40"
                 >
                   <Icon className="h-3.5 w-3.5" />
                 </button>
@@ -566,7 +696,7 @@ export function DualLangEditor({
                   title="上传图片至 R2（支持粘贴与拖拽）"
                   disabled={disabled || uploading}
                   onClick={() => fileInputRef.current?.click()}
-                  className="ml-0.5 inline-flex items-center gap-1 rounded-sm border border-white/10 bg-white/[0.03] px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em] text-slate-300 transition-colors hover:border-amber-200/40 hover:text-amber-100 disabled:opacity-45"
+                  className="ml-0.5 inline-flex items-center gap-1 rounded-full bg-white/[0.05] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.12em] text-slate-300 transition-colors hover:bg-amber-200/15 hover:text-amber-100 disabled:opacity-45"
                 >
                   {uploading ? (
                     <Loader2 className="h-3 w-3 animate-spin text-amber-200" />
@@ -590,26 +720,52 @@ export function DualLangEditor({
             />
             <span
               aria-hidden="true"
-              className={`flex h-3.5 w-3.5 items-center justify-center rounded-sm border transition-colors peer-focus-visible:ring-1 peer-focus-visible:ring-sky-300/60 ${
+              className={`flex h-3.5 w-3.5 items-center justify-center rounded-sm transition-colors peer-focus-visible:ring-1 peer-focus-visible:ring-sky-300/60 ${
                 syncScrollEnabled
-                  ? 'border-sky-300/60 bg-sky-400/20 text-sky-200'
-                  : 'border-white/20 bg-[rgba(4,6,13,0.85)] text-transparent group-hover:border-white/35'
+                  ? 'bg-sky-400/25 text-sky-200'
+                  : 'bg-white/[0.08] text-transparent group-hover:bg-white/[0.14]'
               }`}
             >
               <Check className="h-2.5 w-2.5" strokeWidth={2.5} />
             </span>
             <span>同步滚动</span>
           </label>
-          <span className="font-mono text-[10px] text-slate-500">
+          <span className="hidden font-mono text-[10px] text-slate-500 sm:inline">
             {isBilingualMode
               ? `EN ${contentEn.length} · ZH ${contentZh.length}`
               : `${contentZh.length} CHARS`}
           </span>
+
+          {onToggleZenMode && (
+            <button
+              type="button"
+              data-testid="editor-zen-toggle"
+              onClick={onToggleZenMode}
+              title={zenMode ? '退出纯享编辑模式' : '放大正文与预览区，进入纯享编辑模式'}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-mono text-[10px] tracking-[0.1em] transition-colors ${
+                zenMode
+                  ? 'bg-amber-200/20 text-amber-100 hover:bg-amber-200/30'
+                  : 'bg-white/[0.06] text-slate-200 hover:bg-white/[0.12] hover:text-white'
+              }`}
+            >
+              {zenMode ? (
+                <>
+                  <Minimize2 className="h-3 w-3" />
+                  <span>退出纯享</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="h-3 w-3" />
+                  <span>纯享模式</span>
+                </>
+              )}
+            </button>
+          )}
         </div>
       </div>
 
       {uploadNotice && (
-        <div className="flex items-center justify-between border-b border-amber-300/25 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200">
+        <div className="flex shrink-0 items-center justify-between bg-amber-500/10 px-4 py-1.5 text-xs text-amber-200">
           <span>{uploadNotice}</span>
           <button
             type="button"
@@ -623,19 +779,23 @@ export function DualLangEditor({
 
       {/* Dual-pane workspace */}
       {isBilingualMode ? (
-        <div className="grid min-h-[420px] grid-cols-1 divide-y divide-white/10 lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+        <div
+          className={`grid grid-cols-1 divide-y divide-white/[0.06] lg:grid-cols-2 lg:divide-x lg:divide-y-0 ${
+            zenMode ? 'min-h-0 flex-1' : 'min-h-[560px]'
+          }`}
+        >
           {/* Left: English Original */}
           <div
             onDragOver={handleDragOver('en')}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop('en')}
-            className={`relative flex flex-col ${
+            className={`relative flex min-h-0 flex-col ${
               draggingTarget === 'en' ? 'bg-sky-500/10' : ''
             }`}
           >
-            <div className="flex items-center justify-between border-b border-white/10 px-3 py-1.5">
+            <div className="flex shrink-0 items-center justify-between border-b border-white/[0.05] px-4 py-2">
               <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400">
-                ENGLISH ORIGINAL · 英文原文（可微调）
+                ENGLISH ORIGINAL · 英文原文
               </span>
               <span className="font-mono text-[10px] text-slate-500">
                 content_en
@@ -653,7 +813,7 @@ export function DualLangEditor({
               }
               placeholder="Paste or scrape English original Markdown here..."
               spellCheck={false}
-              className="h-[440px] w-full resize-y bg-transparent p-3.5 font-mono text-xs leading-6 text-slate-200 placeholder:text-slate-600 focus:outline-none disabled:opacity-60"
+              className={`${paneHeightClass} w-full resize-none bg-transparent p-4 font-mono text-xs leading-7 text-slate-200 placeholder:text-slate-600 focus:outline-none disabled:opacity-60`}
             />
             {draggingTarget === 'en' && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center border border-dashed border-sky-300/60 bg-[rgba(6,9,16,0.75)]">
@@ -670,19 +830,19 @@ export function DualLangEditor({
             onDragOver={handleDragOver('zh')}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop('zh')}
-            className={`relative flex flex-col ${
+            className={`relative flex min-h-0 flex-col ${
               draggingTarget === 'zh' ? 'bg-amber-500/10' : ''
             }`}
           >
-            <div className="flex items-center justify-between border-b border-white/10 px-3 py-1.5">
+            <div className="flex shrink-0 items-center justify-between border-b border-white/[0.05] px-4 py-2">
               <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-amber-200/80">
                 CHINESE TRANSLATION · 中文译文
               </span>
-              <div className="inline-flex rounded-sm border border-white/10 bg-[rgba(4,6,13,0.7)] p-0.5">
+              <div className="inline-flex rounded-full bg-white/[0.05] p-0.5">
                 <button
                   type="button"
                   onClick={() => setRightBilingualMode('edit')}
-                  className={`inline-flex items-center gap-1 rounded-sm px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider transition-colors ${
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-wider transition-colors ${
                     rightBilingualMode === 'edit'
                       ? 'bg-amber-200/20 text-amber-100'
                       : 'text-slate-400 hover:text-slate-200'
@@ -694,7 +854,7 @@ export function DualLangEditor({
                 <button
                   type="button"
                   onClick={() => setRightBilingualMode('preview')}
-                  className={`inline-flex items-center gap-1 rounded-sm px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider transition-colors ${
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-wider transition-colors ${
                     rightBilingualMode === 'preview'
                       ? 'bg-sky-300/20 text-sky-100'
                       : 'text-slate-400 hover:text-slate-200'
@@ -718,7 +878,7 @@ export function DualLangEditor({
                   syncScrollRatio('right', event.currentTarget, getLeftScrollElement())
                 }
                 placeholder="在此对照左侧英文原文编写中文译文与批注（支持 Markdown / GFM）..."
-                className="h-[440px] w-full resize-y bg-transparent p-3.5 text-sm leading-7 text-slate-100 placeholder:text-slate-600 focus:outline-none disabled:opacity-60"
+                className={`${paneHeightClass} w-full resize-none bg-transparent p-4 text-sm leading-7 text-slate-100 placeholder:text-slate-600 focus:outline-none disabled:opacity-60`}
               />
             ) : (
               <div
@@ -726,11 +886,12 @@ export function DualLangEditor({
                 onScroll={(event) =>
                   syncScrollRatio('right', event.currentTarget, getLeftScrollElement())
                 }
-                className="h-[440px] overflow-y-auto p-4"
+                className={`${paneHeightClass} overflow-y-auto p-5`}
               >
                 <MarkdownPreview
                   markdown={contentZh}
                   emptyHint="尚未填写中文译文，切换回「编辑」即可对照左侧原文开始翻译。"
+                  scrollContainerRef={zhPreviewRef}
                 />
               </div>
             )}
@@ -747,17 +908,21 @@ export function DualLangEditor({
         </div>
       ) : (
         /* Pure Chinese Mode: Left Markdown Source + Right Live Preview */
-        <div className="grid min-h-[420px] grid-cols-1 divide-y divide-white/10 lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+        <div
+          className={`grid grid-cols-1 divide-y divide-white/[0.06] lg:grid-cols-2 lg:divide-x lg:divide-y-0 ${
+            zenMode ? 'min-h-0 flex-1' : 'min-h-[560px]'
+          }`}
+        >
           {/* Left: Markdown Source */}
           <div
             onDragOver={handleDragOver('zh')}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop('zh')}
-            className={`relative flex flex-col ${
+            className={`relative flex min-h-0 flex-col ${
               draggingTarget === 'zh' ? 'bg-sky-500/10' : ''
             }`}
           >
-            <div className="flex items-center justify-between border-b border-white/10 px-3 py-1.5">
+            <div className="flex shrink-0 items-center justify-between border-b border-white/[0.05] px-4 py-2">
               <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400">
                 MARKDOWN SOURCE · 正文编辑
               </span>
@@ -782,7 +947,7 @@ export function DualLangEditor({
                     ? '输入工具详细使用说明或备注（选填）...'
                     : '在此编写 Markdown 正文，右侧实时渲染预览...'
               }
-              className="h-[440px] w-full resize-y bg-transparent p-3.5 font-mono text-xs leading-6 text-slate-100 placeholder:text-slate-600 focus:outline-none disabled:opacity-60"
+              className={`${paneHeightClass} w-full resize-none bg-transparent p-4 font-mono text-xs leading-7 text-slate-100 placeholder:text-slate-600 focus:outline-none disabled:opacity-60`}
             />
             {draggingTarget === 'zh' && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center border border-dashed border-sky-300/60 bg-[rgba(6,9,16,0.75)]">
@@ -795,8 +960,8 @@ export function DualLangEditor({
           </div>
 
           {/* Right: Live Preview */}
-          <div className="flex flex-col bg-white/[0.015]">
-            <div className="flex items-center justify-between border-b border-white/10 px-3 py-1.5">
+          <div className="flex min-h-0 flex-col bg-white/[0.012]">
+            <div className="flex shrink-0 items-center justify-between border-b border-white/[0.05] px-4 py-2">
               <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-sky-200/80">
                 LIVE PREVIEW · 实时渲染预览
               </span>
@@ -809,11 +974,12 @@ export function DualLangEditor({
               onScroll={(event) =>
                 syncScrollRatio('right', event.currentTarget, getLeftScrollElement())
               }
-              className="h-[440px] overflow-y-auto p-4"
+              className={`${paneHeightClass} overflow-y-auto p-5`}
             >
               <MarkdownPreview
                 markdown={contentZh}
                 emptyHint="在左侧输入 Markdown 内容，此处将实时呈现排版预览。"
+                scrollContainerRef={zhPreviewRef}
               />
             </div>
           </div>

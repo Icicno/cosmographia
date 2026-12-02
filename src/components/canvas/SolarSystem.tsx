@@ -9,6 +9,7 @@ import { useCosmicStore } from '@/store/useCosmicStore';
 import { CelestialBody } from '@/components/canvas/CelestialBody';
 import { AsteroidBelt } from '@/components/canvas/AsteroidBelt';
 import { Comet } from '@/components/canvas/Comet';
+import { PlanetaryMoons } from '@/components/canvas/PlanetaryMoons';
 import type { CelestialBeaconState, CelestialNode } from '@/types/cosmic';
 
 interface OrbitGuideProps {
@@ -89,12 +90,14 @@ function OrbitGuide({
 
   // Distance-, launch-, focus-, and performance-tier-aware opacity modulation (zero allocations)
   useFrame(({ camera }, delta) => {
+    const state = useCosmicStore.getState();
+    if (state.viewMode !== 'solar') return;
+
     const lineObj = lineRef.current;
     if (!lineObj) return;
     const mat = lineObj.material;
     if (!(mat instanceof THREE.LineBasicMaterial)) return;
 
-    const state = useCosmicStore.getState();
     const tierFactor = getOrbitTierOpacityFactor(state.performanceTier);
 
     let targetOpacity: number;
@@ -161,11 +164,15 @@ function OrbitGuide({
 export function SolarSystem() {
   const earthOrbitGroupRef = useRef<THREE.Group>(null);
 
+  const viewMode = useCosmicStore((s) => s.viewMode);
+  const contentModeEnabled = useCosmicStore((s) => s.contentModeEnabled);
   const indexItems = useCosmicStore((s) => s.indexItems);
   const indexLoaded = useCosmicStore((s) => s.indexLoaded);
   const isAdminAuthenticated = useCosmicStore((s) => s.isAdminAuthenticated);
   const hoveredBodyId = useCosmicStore((s) => s.hoveredBodyId);
   const selectedBodyId = useCosmicStore((s) => s.selectedBodyId);
+
+  const isSolar = viewMode === 'solar';
 
   const solarBodies = useMemo(() => getCelestialsByView('solar'), []);
 
@@ -193,9 +200,16 @@ export function SolarSystem() {
     [primaryBodies]
   );
 
-  // Derive 3-state content beacon map from store indexItems
+  // Derive 3-state content beacon map from store indexItems (uniform 'lit' in pure astronomy mode)
   const beaconStates = useMemo<Record<string, CelestialBeaconState>>(() => {
     const map: Record<string, CelestialBeaconState> = {};
+
+    if (!contentModeEnabled) {
+      for (const body of solarBodies) {
+        map[body.id] = 'lit';
+      }
+      return map;
+    }
 
     if (!indexLoaded) {
       for (const body of solarBodies) {
@@ -226,22 +240,17 @@ export function SolarSystem() {
     }
 
     return map;
-  }, [solarBodies, indexItems, indexLoaded, isAdminAuthenticated]);
+  }, [solarBodies, contentModeEnabled, indexItems, indexLoaded, isAdminAuthenticated]);
 
   const initialEarthPos = useMemo(() => getBodyPosition('earth', 0), []);
 
-  // Advance simulated orbital clock & keep Earth satellite orbit guides synced
-  useFrame((_rootState, delta) => {
-    const state = useCosmicStore.getState();
-    const dt = Math.min(delta, 0.1);
-
-    if (!state.isTimePaused && !state.reducedMotion) {
-      state.advanceSimulationTime(dt * state.timeScale);
-    }
-
+  // Keep Earth satellite orbit guides synced to Earth's live position
+  // (global `simulationTime` is advanced first by `<SimulationClock />` in SceneCanvas)
+  useFrame(() => {
+    const store = useCosmicStore.getState();
+    if (store.viewMode !== 'solar') return;
     if (earthOrbitGroupRef.current) {
-      const nextTime = useCosmicStore.getState().simulationTime;
-      const earthPos = getBodyPosition('earth', nextTime);
+      const earthPos = getBodyPosition('earth', store.simulationTime);
       earthOrbitGroupRef.current.position.set(
         earthPos[0],
         earthPos[1],
@@ -251,17 +260,21 @@ export function SolarSystem() {
   });
 
   return (
-    <group name="solar-system-root">
-      {/* Solar System Illumination */}
-      <ambientLight intensity={0.22} color="#9fb4d9" />
-      <hemisphereLight args={['#c7d9ff', '#0a0e1a', 0.16]} />
-      <pointLight
-        position={[0, 0, 0]}
-        intensity={3.2}
-        distance={0}
-        decay={0}
-        color="#fff2d6"
-      />
+    <group name="solar-system-root" visible={isSolar}>
+      {/* Solar System Illumination (unmounted outside solar view so lights never bleed into Milky Way / Deep Space) */}
+      {isSolar && (
+        <>
+          <ambientLight intensity={0.22} color="#9fb4d9" />
+          <hemisphereLight args={['#c7d9ff', '#0a0e1a', 0.16]} />
+          <pointLight
+            position={[0, 0, 0]}
+            intensity={3.2}
+            distance={0}
+            decay={0}
+            color="#fff2d6"
+          />
+        </>
+      )}
 
       {/* Heliocentric Planetary Orbital Guide Rings */}
       <group name="heliocentric-orbits">
@@ -304,6 +317,9 @@ export function SolarSystem() {
           beaconState={beaconStates[body.id]}
         />
       ))}
+
+      {/* Companion Natural Moons (Mars, Jupiter, Saturn, Uranus, Neptune) */}
+      <PlanetaryMoons />
 
       {/* Main Asteroid Belt & Kuiper Belt */}
       <AsteroidBelt />

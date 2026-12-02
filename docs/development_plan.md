@@ -80,7 +80,7 @@ cosmographia/
 │   │   └── blackhole.glsl.ts             # [Worker 3C] 黑洞吸积盘与引力透镜（含 logdepthbuf）
 │   ├── hooks/
 │   │   ├── usePerformanceTier.ts         # [Phase 0 建桩 -> Worker 4C 实现] 性能分级与 WebGL2 预检 Hook
-│   │   └── useGlobalShortcuts.ts         # [Worker 4B] 全局快捷键（含 c c 暗号、焦点防冲突）
+│   │   └── useGlobalShortcuts.ts         # [Worker 4B] 全局快捷键（含 c c / v v 暗号、焦点防冲突）
 │   ├── app/
 │   │   ├── api/
 │   │   │   ├── health/route.ts           # [Worker 1A] 应用与数据库连通性健康探活
@@ -168,7 +168,7 @@ cosmographia/
 ### Phase 4（Swarm Wave 4）：深链联动、性能兜底、安全头与双轨部署生产化（3 个 Worker）
 
 * **Worker 4A（双轨生产部署、安全响应头与可观测性）**：`Dockerfile`、`docker-compose.pg.yml`、`docker-compose.supabase.yml`、`Caddyfile`（含 HSTS/X-Frame-Options/CSP 等全套安全响应头）、`vercel.json`（含同等安全头）、`.github/workflows/deploy.yml`（不可变 SHA 镜像标签）、`scripts/backup-pg.sh`、`scripts/supabase-keepalive.sh`、`.env.example`（含 `NEXT_PUBLIC_CF_ANALYTICS_TOKEN`）、`docs/r2-cors.json`。
-* **Worker 4B（全局快捷键 `c c` 与 URL 深链同步）**：`src/hooks/useGlobalShortcuts.ts`、`src/app/page.tsx`（完善 `/?body=...&post=...` 双向同步与直达定位）。
+* **Worker 4B（全局快捷键 `c c` / `v v` 与 URL 深链同步）**：`src/hooks/useGlobalShortcuts.ts`、`src/app/page.tsx`（完善 `/?body=...&post=...` 双向同步与直达定位；非输入态 600ms 内连按 `c c` 呼出管理员登录/控制台、连按 `v v` 切换内容展示模式 `toggleContentMode`）。
 * **Worker 4C（性能分级、WebGL2 预检与显存审计）**：`src/hooks/usePerformanceTier.ts`、全项目 Three.js `.dispose()` 内存泄漏审计与桌面端无 WebGL2 温和降级提示横幅。
 * **Wave 4 终极门禁**：跑通全部自动化门禁、配置文件静态一致性校验、`curl` 全链路冒烟、Playwright MCP 桌面/移动双视口巡检及 **8 项人工三视图视觉巡检清单**（本地不装 Docker，跳过本地 `docker build`，核心功能完成后统一部署至 VPS 验证 Docker 构建与运行）；打标 `wave-4-pass`。
 
@@ -274,31 +274,36 @@ cosmographia/
 ```text
 /swarm 请严格遵循 @AGENTS.md、@docs/cosmic_website_design_spec.md 与 @.agents/skills/r3f-cosmic-engine/SKILL.md 并发执行 Phase 3（银河系 3D、分层奇观、深空全天球、着色器与跃迁管道）。
 【严格约束】：
-- 严禁修改 Phase 0 契约文件（含 next.config.mjs）与未授权既有组件，通过接口桩接入。
-- 升级 Phase 0 接口桩（src/shaders/index.ts、src/components/canvas/PostEffects.tsx、src/lib/assets.ts）时必须保持向后兼容既有导出函数名与默认参数签名，严禁破坏 Phase 1 已接线调用。
-- 遵循 Three.js 0.187 规范（使用 THREE.SRGBColorSpace，不新增 THREE.Clock）及 eslint-plugin-react-hooks v7（禁止在 useEffect 体内同步 setState）。
+- 严禁修改 package.json、package-lock.json、Phase 0/1/2 已冻结契约与既有组件（含 next.config.mjs、prisma/*、src/types/cosmic.ts、src/data/celestialCatalog.ts、src/store/useCosmicStore.ts、src/lib/scale.ts、src/lib/orbits.ts、src/lib/astro.ts、src/lib/deviceDetect.ts、src/components/canvas/{SceneCanvas,SceneRouter,CameraRig,SolarSystem,CelestialBody,AsteroidBelt,Comet,EarthSpawnOverlay}.tsx、src/components/hud/{MainHud,PlanetRail,AstronomicalVoices,ViewSwitcher,CreditsModal}.tsx、src/components/{drawer,starmap,admin,ui}/**、src/proxy.ts、src/app/**）；禁止安装新包。
+- 升级既有接口桩（src/shaders/index.ts、src/components/canvas/PostEffects.tsx、src/lib/assets.ts）时，必须 100% 向后兼容已有导出名与默认参数签名，严禁破坏 Phase 1 已接线调用：
+  * src/shaders/index.ts 须保留 LOGDEPTHBUF_VERTEX_PARS / LOGDEPTHBUF_VERTEX_MAIN / LOGDEPTHBUF_FRAGMENT_PARS / LOGDEPTHBUF_FRAGMENT_MAIN、createEarthAtmosphereMaterial / createSunCoronaMaterial / createBlackHoleMaterial（含可选 options 默认值与 uniforms.uTime）；
+  * src/lib/assets.ts 须保留 PlanetTextureMapType / TextureResolution / getAssetBaseUrl / resolveAssetUrl / getPlanetTexturePath / loadOptionalTexture；
+  * src/components/canvas/PostEffects.tsx 须保留 PostEffectsProps 与 <EffectComposer multisampling={0}>（配合 logarithmicDepthBuffer: true 严禁开启 MSAA multisampling={2|4} 导致全黑画面；严禁使用 UnrealBloomPass；low 档位关闭）。
+- 3D <Html> 标签层级红线：凡在 3D 场景中使用 @react-three/drei 的 <Html>（定位标、深空奇观标注、银心跃迁按钮等），必须显式传入 zIndexRange={[10, 0]}，并订阅 starMapOpen || creditsOpen || adminAuthModalOpen || adminConsoleOpen 在任意全屏弹窗打开时隐藏，杜绝穿透弹窗与误点。
+- 顶层挂载 2D 组件（DeepSpaceHud、CosmicLoader）须采用零必填 Props，外层严格 pointer-events-none（仅可交互子元素 pointer-events-auto），直接消费 useCosmicStore 既有状态与动作，不得臆造新 action。
+- 遵循 Three.js 0.187 规范（使用 THREE.SRGBColorSpace，不新增 THREE.Clock）、useFrame 内零 setState / 零每帧 new THREE.Vector3() / 卸载时 .dispose()，以及 eslint-plugin-react-hooks v7（禁止在 useEffect 体内同步 setState）。
 
-- Worker 3A（银河系 3D 棒旋粒子主体）：
+- Worker 3A（银河系 3D 棒旋粒子主体）：使用 Gemini 4 Neon(High)
   专属文件：src/components/canvas/MilkyWayScene.tsx
-  任务：构建随 usePerformanceTier 动态调节数量（10万/5万/2万）的 GPU 粒子四旋臂棒旋星系 + 璀璨银核辉光 + 猎户臂“太阳系所在位置”动态定位标与返回太阳系快捷交互，卸载时 .dispose()。
+  任务：构建随 usePerformanceTier().particleBudget.milkyWay 动态调节数量（10万/5万/2万）的 GPU 粒子四旋臂棒旋星系（带 logdepthbuf 的自定义 ShaderMaterial）+ 璀璨银核辉光 + 猎户臂“太阳系所在位置”动态定位标与返回太阳系快捷交互（调用 requestViewTransition({ viewMode: 'solar', celestialId: null })）；遵守 <Html zIndexRange={[10, 0]}> 与全屏弹窗隐藏红线；卸载时彻底 .dispose()。
 
-- Worker 3E（银河与河外 10 大分层深空奇观）：
+- Worker 3E（银河与河外 10 大分层深空奇观）：使用 Gemini 4 Neon(High)
   专属文件：src/components/canvas/DeepSkyWonders.tsx
-  任务：按 celestialCatalog 的艺术化对数分层坐标渲染人马座 A*、猎户座大星云、船底座大星云、昴星团、创生之柱、蟹状星云脉冲星（严格限频 <= 3 Hz）、河外锚点 M87*、环状星云与螺旋星云，避免近邻星云扎堆，支持 hitboxRadius 点击聚焦联动阅读面板。
+  任务：遍历 celestialCatalog 中全部 10 个 viewMode === 'milky_way' 节点（milky_way 银河全景锚点、sagittarius_a、orion_nebula、carina_nebula、pleiades、pillars_of_creation、crab_pulsar、m87_blackhole、ring_nebula、helix_nebula），按其 galactic.position 对数分层坐标渲染对应 3D 奇观形态（其中黑洞复用 createBlackHoleMaterial、蟹状星云脉冲星旋转与闪烁严格限频 <= 3 Hz 并尊重 reducedMotion），避免近邻星云扎堆；为每个节点附加基于 node.hitboxRadius 的隐形点击热区与 3 态内容信标（lit / draft_only / uncharted），支持点击 selectBody 联动阅读面板；<Html> 标注遵守 zIndexRange={[10, 0]} 与全屏弹窗隐藏红线。
 
-- Worker 3B（深空全天球视图与星表预处理）：
-  专属文件：scripts/build-star-data.ts、src/data/constellations.ts、src/components/canvas/DeepSpaceSphere.tsx、src/components/hud/DeepSpaceHud.tsx
-  任务：编写离线星表预处理脚本并生成轻量真实色温星表与古典星座连线/艺术轮廓；基于 astro.ts 渲染 360° 全天球星空、银道面虚线、人马座方向“银河系中心 (Galactic Core)”脉冲高亮及“进入银河系 3D 视角”跃迁按钮；在 DeepSpaceHud 实现底部实时 RA/DEC/FOV/视星等栏与右侧 4 个图层开关。
+- Worker 3B（深空全天球视图与星表预处理）：使用 Gemini 4 Neon(High)
+  专属文件：scripts/build-star-data.ts、src/data/stars.ts、src/data/constellations.ts、src/components/canvas/DeepSpaceSphere.tsx、src/components/hud/DeepSpaceHud.tsx
+  任务：编写离线星表预处理脚本 scripts/build-star-data.ts（支持从本地 HYG CSV 转换），并直接产出零外网依赖、立即可用的轻量确定性 J2000 真实色温亮星表 src/data/stars.ts 与古典星座连线/艺术轮廓 src/data/constellations.ts；基于 astro.ts 渲染 360° 全天球星空（Points/BufferGeometry + logdepthbuf）、银道面虚线、人马座方向“银河系中心 (Galactic Core)”脉冲高亮及“进入银河系 3D 视角”跃迁按钮（调用 requestViewTransition），并响应 deepSpaceLayers（constellationArt / constellationLines / deepSkyMarkers / onlyRecorded）控制显隐；更新 deepSpaceCursor 时必须按时间（>= 80–100 ms）或角度阈值节流，严禁在 useFrame 每帧无节流写 store；DeepSpaceHud 仅在 hasLaunched && viewMode === 'deep_space' 时渲染（零必填 Props、外层 pointer-events-none、避开 MainHud 四角），实现底部实时 RA/DEC/FOV/视星等仪表栏与右侧 4 个图层开关。
 
-- Worker 3C（带 logdepthbuf 的 GLSL 着色器与 <Bloom> 后期）：
+- Worker 3C（带 logdepthbuf 的 GLSL 着色器与 <Bloom> 后期）：使用 Gemini 4 Neon(xhigh)
   专属文件：src/shaders/index.ts、src/shaders/atmosphere.glsl.ts、src/shaders/sunCorona.glsl.ts、src/shaders/blackhole.glsl.ts、src/components/canvas/PostEffects.tsx
-  任务：在向后兼容 Phase 0 导出签名的前提下，实现地球昼夜灯光+菲涅尔大气散射、太阳日冕流动噪点、黑洞吸积盘与引力透镜着色器，所有自定义 ShaderMaterial 必须显式包含 logdepthbuf_pars / logdepthbuf 片段防深度穿透；完善 PostEffects.tsx（使用 <EffectComposer> + <Bloom>，严禁 UnrealBloomPass，low 档位关闭）。
+  任务：在严格向后兼容 Phase 0/1 导出签名的前提下，实现地球昼夜灯光+菲涅尔大气散射、太阳日冕流动噪点、黑洞吸积盘与引力透镜着色器，所有自定义 ShaderMaterial 必须显式包含 logdepthbuf_pars / logdepthbuf 片段防深度穿透；完善 PostEffects.tsx（使用 <EffectComposer multisampling={0}> + <Bloom mipmapBlur>，严禁开启 MSAA、严禁 UnrealBloomPass，performanceTier === 'low' 关闭）。
 
-- Worker 3D（R2 2K/4K WebP 素材管道与三视图跃迁）：
+- Worker 3D（R2 2K/4K WebP 素材管道与三视图跃迁）：使用 Gemini 4 Neon(Medium)
   专属文件：src/lib/assets.ts、src/components/hud/CosmicLoader.tsx、src/components/canvas/TransitionWarp.tsx
-  任务：在向后兼容 Phase 0 导出签名的前提下，完整实现 assets.ts（对接 NEXT_PUBLIC_R2_BASE_URL，支持 NEXT_PUBLIC_ASSETS_PROXY_URL 代理回退，crossOrigin='anonymous'，使用 THREE.SRGBColorSpace，加载失败或未配置静默降级为高质量程序化材质）；实现 CosmicLoader；实现 TransitionWarp.tsx 消费 transitionState 与 pendingFlyTo 完成 0.8s 星光跃迁。
+  任务：在严格向后兼容 Phase 0/1 导出签名的前提下，完善 assets.ts（支持 NEXT_PUBLIC_R2_BASE_URL 与 NEXT_PUBLIC_ASSETS_PROXY_URL 代理回退、纹理缓存与加载进度发布、crossOrigin='anonymous'、THREE.SRGBColorSpace，加载失败或未配置 R2 时静默返回 null 降级为程序化材质）；实现零必填 Props 的 CosmicLoader.tsx（深空星轨加载进度指示，无 R2 配置或加载完毕后自动退场绝不卡死）；实现 TransitionWarp.tsx 消费既有 transitionState（'idle' | 'warping_out' | 'warping_in'）与 pendingFlyTo，完成 0.8s 星光跃迁：warping_out 到达中点时调用 setViewMode(pendingFlyTo.viewMode) 与 setTransitionState('warping_in') 切换视图，warping_in 结束时调用 completeViewTransition() 同步目标选中态并复位为 'idle'（reducedMotion 开启时缩短或直接调用 completeViewTransition() 完成切换）。
 
-完成后汇总改动，等待 Gate Agent 接线验收。
+完成后汇总改动，等待 Wave 3 Gate Agent 接线验收（Wave 3 Gate 需在 src/components/canvas/SceneRouter.tsx 替换银河/深空占位球并挂载 MilkyWayScene、DeepSkyWonders、DeepSpaceSphere、TransitionWarp，注意不要在 SceneCanvas 重复挂载第二份 PostEffects；在 src/app/page.tsx 挂载 DeepSpaceHud、CosmicLoader）。
 ```
 
 ### 5.5 Phase 4 指令（开启 `/swarm` 并发波次 4：3 Worker）
@@ -313,9 +318,9 @@ cosmographia/
   专属文件：Dockerfile、docker-compose.pg.yml、docker-compose.supabase.yml、Caddyfile、vercel.json、.github/workflows/deploy.yml、scripts/backup-pg.sh、scripts/supabase-keepalive.sh、.env.example、docs/r2-cors.json
   任务：落地设计文档 §7 全部配置：1) 适配 Prisma 7（含 prisma.config.ts + src/generated/prisma 生成）与 Next 16 standalone 的多阶段 Dockerfile（启动执行 migrate deploy）；2) 方案 B（cosmographia-caddy/web/db，PG 16 healthcheck + backup-pg.sh）；3) 方案 C（美西 VPS + Supabase 美西区 + supabase-keepalive.sh 探测 /api/health）；4) 方案 A（vercel.json）；5) Caddyfile 与 vercel.json 强制配置 HSTS、X-Frame-Options、X-Content-Type-Options、Referrer-Policy 及放行 R2/blob:/data: 的 CSP；6) CI/CD 使用不可变 commit SHA 镜像标签推送 GHCR；7) 核对现有 .env.example（保留 Phase 0 已配置的 uselibpqcompat=true&sslmode=require 与注释，仅按需补漏）及 docs/r2-cors.json。本机不安装 Docker，仅产齐并静态校验上述配置，容器构建（docker build）与编排验证留待上 VPS 执行。
 
-- Worker 4B（全局快捷键 c c 与 URL 深链同步）：请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
+- Worker 4B（全局快捷键 c c / v v 与 URL 深链同步）：请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
   专属文件：src/hooks/useGlobalShortcuts.ts、src/app/page.tsx
-  任务：实现全局快捷键调度：支持任意非输入态 600ms 内连按 c c 呼出管理员登录/工作台，支持 Enter、Space、M、Cmd/Ctrl+K、Esc，严格屏蔽 input/textarea/select/contentEditable 焦点误触发；在 page.tsx（保留既有 useSyncExternalStore WebGL2 预检逻辑）完善 /?body=mars&post=slug 深链解析与状态双向同步。
+  任务：实现全局快捷键调度：支持任意非输入态 600ms 内连按 c c 呼出管理员登录/工作台、600ms 内连按 v v 调用 useCosmicStore.toggleContentMode() 切换纯天文探索模式与内容展示模式，支持 Enter、Space、M、Cmd/Ctrl+K、Esc，严格屏蔽 input/textarea/select/contentEditable 焦点误触发；在 page.tsx（保留既有 useSyncExternalStore WebGL2 预检逻辑）完善 /?body=mars&post=slug 深链解析与状态双向同步（当深链携带 post 参数时自动开启 contentModeEnabled）。
 
 - Worker 4C（性能分级、WebGL2 预检与显存审计）：请严格遵循 @.agents/skills/r3f-cosmic-engine/SKILL.md
   专属文件：src/hooks/usePerformanceTier.ts

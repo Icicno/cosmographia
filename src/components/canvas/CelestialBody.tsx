@@ -6,7 +6,11 @@ import { Html } from '@react-three/drei';
 import * as THREE from 'three';
 import { computeSolarLabelVisibility, getBodyPosition } from '@/lib/orbits';
 import { degToRad } from '@/lib/astro';
-import { getPlanetTexturePath, loadOptionalTexture } from '@/lib/assets';
+import {
+  getPlanetTexturePath,
+  loadOptionalGltf,
+  loadOptionalTexture,
+} from '@/lib/assets';
 import {
   createEarthAtmosphereMaterial,
   createSunCoronaMaterial,
@@ -217,53 +221,60 @@ function createSaturnRingTexture(): THREE.CanvasTexture | null {
   return texture;
 }
 
-function createRingLineObject(
-  radius: number,
-  color: string,
-  opacity: number,
-  dashed: boolean
-): THREE.LineLoop | THREE.LineSegments {
-  const segments = dashed ? 48 : 64;
-  if (dashed) {
-    const positions = new Float32Array((segments / 2) * 2 * 3);
-    let idx = 0;
-    for (let i = 0; i < segments; i += 2) {
-      const a0 = (i / segments) * Math.PI * 2;
-      const a1 = ((i + 1) / segments) * Math.PI * 2;
-      positions[idx++] = Math.cos(a0) * radius;
-      positions[idx++] = 0;
-      positions[idx++] = Math.sin(a0) * radius;
-      positions[idx++] = Math.cos(a1) * radius;
-      positions[idx++] = 0;
-      positions[idx++] = Math.sin(a1) * radius;
-    }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const material = new THREE.LineBasicMaterial({
-      color,
-      transparent: true,
-      opacity,
-      depthWrite: false,
-    });
-    return new THREE.LineSegments(geometry, material);
+const LARGE_BODY_IDS = new Set([
+  'sun',
+  'jupiter',
+  'saturn',
+  'uranus',
+  'neptune',
+]);
+
+// Reusable Box3 & Vector3 strictly for one-time GLTF normalization (never in useFrame)
+const _gltfBox = new THREE.Box3();
+const _gltfSize = new THREE.Vector3();
+const _gltfCenter = new THREE.Vector3();
+const EARTH_NORMAL_SCALE = new THREE.Vector2(0.45, 0.45);
+
+function normalizeGltfToDiameter(scene: THREE.Group, targetDiameter: number): THREE.Group {
+  const wrapper = new THREE.Group();
+  scene.updateMatrixWorld(true);
+  _gltfBox.setFromObject(scene);
+  if (!_gltfBox.isEmpty()) {
+    _gltfBox.getSize(_gltfSize);
+    _gltfBox.getCenter(_gltfCenter);
+    const maxDim = Math.max(_gltfSize.x, _gltfSize.y, _gltfSize.z, 1e-5);
+    const scale = targetDiameter / maxDim;
+    scene.position.set(
+      -_gltfCenter.x * scale,
+      -_gltfCenter.y * scale,
+      -_gltfCenter.z * scale
+    );
+    scene.scale.setScalar(scale);
   }
 
-  const positions = new Float32Array(segments * 3);
-  for (let i = 0; i < segments; i += 1) {
-    const angle = (i / segments) * Math.PI * 2;
-    positions[i * 3] = Math.cos(angle) * radius;
-    positions[i * 3 + 1] = 0;
-    positions[i * 3 + 2] = Math.sin(angle) * radius;
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  const material = new THREE.LineBasicMaterial({
-    color,
-    transparent: true,
-    opacity,
-    depthWrite: false,
+  // Calibrate PBR materials for deep-space illumination (no IBL cubemap) so solar panels & truss read crisply
+  scene.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    obj.frustumCulled = false;
+    const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const mat of materials) {
+      if (mat instanceof THREE.MeshStandardMaterial) {
+        mat.metalness = Math.min(mat.metalness, 0.34);
+        mat.roughness = Math.min(mat.roughness, 0.62);
+        if (mat.name.toLowerCase().includes('solar')) {
+          mat.emissive.set('#0e3a7a');
+          mat.emissiveIntensity = 0.24;
+        } else {
+          mat.emissive.copy(mat.color).multiplyScalar(0.12);
+          mat.emissiveIntensity = 1.0;
+        }
+        mat.needsUpdate = true;
+      }
+    }
   });
-  return new THREE.LineLoop(geometry, material);
+
+  wrapper.add(scene);
+  return wrapper;
 }
 
 export function CelestialBody({
@@ -272,15 +283,19 @@ export function CelestialBody({
 }: CelestialBodyProps) {
   const groupRef = useRef<THREE.Group>(null);
   const spinGroupRef = useRef<THREE.Group>(null);
+  const hitboxRef = useRef<THREE.Mesh>(null);
   const cloudsRef = useRef<THREE.Mesh>(null);
   const coronaMeshRef = useRef<THREE.Mesh>(null);
-  const beaconPinRef = useRef<THREE.Mesh>(null);
   const labelWrapperRef = useRef<HTMLDivElement>(null);
   const labelAnchorRef = useRef<HTMLDivElement>(null);
   const labelStemRef = useRef<HTMLDivElement>(null);
   const labelButtonRef = useRef<HTMLButtonElement>(null);
   const labelOcclusionVisRef = useRef<number>(1);
+  const lastOffsetPxRef = useRef<number>(-1);
+  const lastGapPxRef = useRef<number>(-1);
 
+  const viewMode = useCosmicStore((s) => s.viewMode);
+  const transitionState = useCosmicStore((s) => s.transitionState);
   const selectedBodyId = useCosmicStore((s) => s.selectedBodyId);
   const hoveredBodyId = useCosmicStore((s) => s.hoveredBodyId);
   const hasLaunched = useCosmicStore((s) => s.hasLaunched);
@@ -298,7 +313,28 @@ export function CelestialBody({
   const isHovered = hoveredBodyId === node.id;
 
   const [remoteAlbedo, setRemoteAlbedo] = useState<THREE.Texture | null>(null);
+  const [remoteNormal, setRemoteNormal] = useState<THREE.Texture | null>(null);
+  const [remoteNight, setRemoteNight] = useState<THREE.Texture | null>(null);
   const [remoteClouds, setRemoteClouds] = useState<THREE.Texture | null>(null);
+  const [remoteRing, setRemoteRing] = useState<THREE.Texture | null>(null);
+  const [issModel, setIssModel] = useState<THREE.Group | null>(null);
+
+  // Load optional GLB model for ISS (`models/iss_station.glb`) with realistic Earth-relative scale
+  useEffect(() => {
+    if (node.category !== 'station') return;
+
+    let cancelled = false;
+    void loadOptionalGltf('models/iss_station.glb').then((scene) => {
+      if (cancelled || !scene) return;
+      // Compact realistic Earth-relative wingspan (~0.032, ~1/11 Earth diameter) showing full GLB solar arrays
+      const normalized = normalizeGltfToDiameter(scene, node.renderRadius * 2.0);
+      setIssModel(normalized);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [node.category, node.renderRadius]);
 
   // Load optional 2K/4K WebP albedo texture from R2 (silent fallback if unset/failed)
   useEffect(() => {
@@ -330,29 +366,81 @@ export function CelestialBody({
     };
   }, [node.textureKey, node.textureResolution]);
 
-  // Load optional Earth clouds texture
+  // Load optional Earth clouds, normal, and night-lights textures
   useEffect(() => {
     if (node.id !== 'earth') return;
 
     let cancelled = false;
-    let loadedTexture: THREE.Texture | null = null;
-    const path = getPlanetTexturePath('earth', 'clouds', '4k');
+    const disposables: THREE.Texture[] = [];
 
-    void loadOptionalTexture(path).then((texture) => {
+    void loadOptionalTexture(getPlanetTexturePath('earth', 'clouds', '4k')).then((tex) => {
       if (cancelled) {
-        texture?.dispose();
+        tex?.dispose();
         return;
       }
-      if (texture) {
-        texture.colorSpace = THREE.SRGBColorSpace;
-        loadedTexture = texture;
-        setRemoteClouds(texture);
+      if (tex) {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        disposables.push(tex);
+        setRemoteClouds(tex);
+      }
+    });
+
+    void loadOptionalTexture(getPlanetTexturePath('earth', 'normal', '4k'), {
+      colorSpace: THREE.NoColorSpace,
+    }).then((tex) => {
+      if (cancelled) {
+        tex?.dispose();
+        return;
+      }
+      if (tex) {
+        disposables.push(tex);
+        setRemoteNormal(tex);
+      }
+    });
+
+    void loadOptionalTexture(getPlanetTexturePath('earth', 'night', '4k')).then((tex) => {
+      if (cancelled) {
+        tex?.dispose();
+        return;
+      }
+      if (tex) {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        disposables.push(tex);
+        setRemoteNight(tex);
       }
     });
 
     return () => {
       cancelled = true;
-      loadedTexture?.dispose();
+      for (const tex of disposables) {
+        tex.dispose();
+      }
+    };
+  }, [node.id]);
+
+  // Load optional Saturn ring RGBA texture from R2 (Uranus uses sleek procedural ice ring)
+  useEffect(() => {
+    if (node.id !== 'saturn') return;
+
+    let cancelled = false;
+    let loaded: THREE.Texture | null = null;
+    const path = getPlanetTexturePath('saturn', 'ring', '2k');
+
+    void loadOptionalTexture(path).then((tex) => {
+      if (cancelled) {
+        tex?.dispose();
+        return;
+      }
+      if (tex) {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        loaded = tex;
+        setRemoteRing(tex);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      loaded?.dispose();
     };
   }, [node.id]);
 
@@ -407,6 +495,7 @@ export function CelestialBody({
       return createEarthAtmosphereMaterial({
         glowColor: '#4BA3FF',
         intensity: 0.72,
+        nightMap: remoteNight,
       });
     }
     if (node.id === 'venus') {
@@ -416,7 +505,7 @@ export function CelestialBody({
       });
     }
     return null;
-  }, [node.id]);
+  }, [node.id, remoteNight]);
 
   useEffect(() => {
     return () => {
@@ -455,30 +544,6 @@ export function CelestialBody({
     };
   }, [saturnRingGeometry]);
 
-  // Beacon ring object reflecting 3 content states (lit | draft_only | uncharted)
-  const beaconRingObject = useMemo(() => {
-    const ringRadius = Math.max(node.renderRadius * 1.38, node.renderRadius + 0.32);
-    if (beaconState === 'draft_only') {
-      return createRingLineObject(ringRadius, '#F59E0B', 0.82, true);
-    }
-    if (beaconState === 'uncharted') {
-      return createRingLineObject(ringRadius, '#64748B', 0.3, false);
-    }
-    return createRingLineObject(ringRadius, '#F8FAFC', 0.42, false);
-  }, [node.renderRadius, beaconState]);
-
-  useEffect(() => {
-    return () => {
-      beaconRingObject.geometry.dispose();
-      const mat = beaconRingObject.material;
-      if (Array.isArray(mat)) {
-        mat.forEach((m) => m.dispose());
-      } else {
-        mat.dispose();
-      }
-    };
-  }, [beaconRingObject]);
-
   // Initial deterministic position
   const initialPosition = useMemo(
     () => getBodyPosition(node.id, 0),
@@ -488,19 +553,44 @@ export function CelestialBody({
   const axialTiltRad = degToRad(node.orbital?.axialTiltDeg ?? 0);
   const activeAlbedo = remoteAlbedo ?? proceduralAlbedo;
   const activeClouds = remoteClouds ?? proceduralClouds;
+  const activeSaturnRing = remoteRing ?? saturnRingTexture;
+  const isLargeBody = LARGE_BODY_IDS.has(node.id);
 
   // Visual clearance radius (Saturn includes inner ring clearance so callout never touches rings)
   const labelClearanceRadius =
     node.id === 'saturn' ? node.renderRadius * 1.45 : node.renderRadius;
 
-  // Per-frame orbital placement, axial spin, 3D occlusion & screen-space callout positioning (zero allocations)
+  // Per-frame orbital placement, matrix sync, adaptive hitbox, axial spin & jitter-free callout
   useFrame(({ camera, size }, delta) => {
     const state = useCosmicStore.getState();
+    if (state.viewMode !== 'solar') return;
     const dt = Math.min(delta, 0.1);
 
     const pos = getBodyPosition(node.id, state.simulationTime);
     if (groupRef.current) {
       groupRef.current.position.set(pos[0], pos[1], pos[2]);
+      // Sync world matrix immediately so @react-three/drei <Html> projects the exact
+      // same-frame planet coordinates (eliminates 1-frame phase jitter on moving planets)
+      groupRef.current.updateMatrixWorld();
+    }
+
+    const dx = pos[0] - camera.position.x;
+    const dy = pos[1] - camera.position.y;
+    const dz = pos[2] - camera.position.z;
+    const camDist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+    // Distance-adaptive hitbox: tight to the physical body up close (never blocks orbiting or
+    // neighboring targets), gracefully enlarged only at distant panoramic overview for tiny bodies.
+    if (hitboxRef.current) {
+      const tightRadius = Math.max(node.renderRadius * 1.06, 0.014);
+      if (isLargeBody) {
+        hitboxRef.current.scale.setScalar(tightRadius);
+      } else {
+        const farFactor = Math.max(0, Math.min(1, (camDist - node.renderRadius * 8) / 36));
+        const adaptiveRadius =
+          tightRadius + (Math.max(tightRadius, node.hitboxRadius) - tightRadius) * farFactor;
+        hitboxRef.current.scale.setScalar(adaptiveRadius);
+      }
     }
 
     const labelWrapper = labelWrapperRef.current;
@@ -535,12 +625,6 @@ export function CelestialBody({
           nextVis > 0.15 ? 'auto' : 'none';
       }
 
-      // Compute exact projected screen-space pixel radius so the upper-right callout
-      // stays strictly outside the planet silhouette at every zoom level.
-      const dx = pos[0] - camera.position.x;
-      const dy = pos[1] - camera.position.y;
-      const dz = pos[2] - camera.position.z;
-      const camDist = Math.sqrt(dx * dx + dy * dy + dz * dz);
       const fovDeg =
         camera instanceof THREE.PerspectiveCamera ? camera.fov : 45;
       const halfFovTan = Math.tan((fovDeg * Math.PI) / 360);
@@ -550,23 +634,36 @@ export function CelestialBody({
           : 0;
 
       const maxOffset = Math.max(24, size.height * 0.34);
-      const offsetPx = Math.min(
+      const rawOffsetPx = Math.min(
         Math.max(screenRadiusPx * 0.8 + 13, 16),
         maxOffset
       );
 
-      if (labelAnchorRef.current) {
-        labelAnchorRef.current.style.transform = `translate3d(${offsetPx.toFixed(1)}px, ${(-offsetPx).toFixed(1)}px, 0) translateY(-100%)`;
+      // Quantized 0.5px deadband prevents sub-pixel micro-jitter on moving planetary callouts
+      const quantizedOffset = Math.round(rawOffsetPx * 2) * 0.5;
+      if (
+        labelAnchorRef.current &&
+        Math.abs(quantizedOffset - lastOffsetPxRef.current) >= 0.5
+      ) {
+        lastOffsetPxRef.current = quantizedOffset;
+        labelAnchorRef.current.style.transform = `translate3d(${quantizedOffset.toFixed(1)}px, ${(-quantizedOffset).toFixed(1)}px, 0) translateY(-100%)`;
       }
 
       if (labelStemRef.current) {
-        const gapPx = Math.max(screenRadiusPx * 0.78 + 4, 5);
-        const stemLen = Math.max(0, (offsetPx - 1 - gapPx) * Math.SQRT2);
-        const stemAlpha = Math.max(0, Math.min(1, 1 - (screenRadiusPx - 8) / 16));
-        labelStemRef.current.style.transform = `translate3d(${gapPx.toFixed(1)}px, ${(-gapPx).toFixed(1)}px, 0) rotate(-45deg)`;
-        labelStemRef.current.style.width = `${stemLen.toFixed(1)}px`;
-        labelStemRef.current.style.opacity =
-          stemAlpha < 0.02 || stemLen < 2 ? '0' : stemAlpha.toFixed(2);
+        const rawGapPx = Math.max(screenRadiusPx * 0.78 + 4, 5);
+        const quantizedGap = Math.round(rawGapPx * 2) * 0.5;
+        if (
+          Math.abs(quantizedGap - lastGapPxRef.current) >= 0.5 ||
+          Math.abs(quantizedOffset - lastOffsetPxRef.current) >= 0.5
+        ) {
+          lastGapPxRef.current = quantizedGap;
+          const stemLen = Math.max(0, (quantizedOffset - 1 - quantizedGap) * Math.SQRT2);
+          const stemAlpha = Math.max(0, Math.min(1, 1 - (screenRadiusPx - 8) / 16));
+          labelStemRef.current.style.transform = `translate3d(${quantizedGap.toFixed(1)}px, ${(-quantizedGap).toFixed(1)}px, 0) rotate(-45deg)`;
+          labelStemRef.current.style.width = `${stemLen.toFixed(1)}px`;
+          labelStemRef.current.style.opacity =
+            stemAlpha < 0.02 || stemLen < 2 ? '0' : stemAlpha.toFixed(2);
+        }
       }
     }
 
@@ -577,7 +674,7 @@ export function CelestialBody({
         const speed = Math.min(0.45, Math.max(0.05, 8 / Math.abs(periodHours)));
         spinGroupRef.current.rotation.y += direction * speed * dt;
       } else if (node.category === 'station') {
-        spinGroupRef.current.rotation.y += 0.25 * dt;
+        spinGroupRef.current.rotation.y += 0.16 * dt;
       }
     }
 
@@ -591,14 +688,10 @@ export function CelestialBody({
         mat.uniforms.uTime.value += dt;
       }
     }
-
-    if (beaconPinRef.current && !state.reducedMotion) {
-      const pulse = 1 + Math.sin(state.simulationTime * 0.4) * 0.14;
-      beaconPinRef.current.scale.setScalar(pulse);
-    }
   });
 
   const handlePointerOver = (event: ThreeEvent<PointerEvent>) => {
+    if (useCosmicStore.getState().viewMode !== 'solar') return;
     event.stopPropagation();
     setHoveredBody(node.id);
     if (typeof document !== 'undefined') {
@@ -607,6 +700,7 @@ export function CelestialBody({
   };
 
   const handlePointerOut = (event: ThreeEvent<PointerEvent>) => {
+    if (useCosmicStore.getState().viewMode !== 'solar') return;
     event.stopPropagation();
     if (useCosmicStore.getState().hoveredBodyId === node.id) {
       setHoveredBody(null);
@@ -617,27 +711,42 @@ export function CelestialBody({
   };
 
   const handleClick = (event: ThreeEvent<MouseEvent>) => {
+    const state = useCosmicStore.getState();
+    if (state.viewMode !== 'solar') return;
     event.stopPropagation();
+    // Ignore pointer releases after orbiting/dragging the 3D scene
+    if (event.delta > 4) return;
+    // During stargazing mode (drawer temporarily hidden), tapping the same focused body
+    // does NOT force the drawer back open; use the restore pill or click another body.
+    if (state.drawerTempHidden && state.selectedBodyId === node.id) {
+      return;
+    }
     selectBody(node.id);
   };
 
+  // Hide floating 3D callouts outside solar view, during warp, when modals open, or for the selected body
   const showLabel =
+    viewMode === 'solar' &&
+    transitionState === 'idle' &&
     !isOverlayModalOpen &&
     hasLaunched &&
-    (isHovered || isSelected || node.category === 'planet' || node.category === 'star');
+    !isSelected &&
+    (isHovered || node.category === 'planet' || node.category === 'star');
   const isUncharted = beaconState === 'uncharted';
   const isDraftOnly = beaconState === 'draft_only';
 
   return (
     <group ref={groupRef} position={initialPosition} name={`celestial-${node.id}`}>
-      {/* Invisible enlarged raycast hit sphere scaled by catalog hitboxRadius */}
+      {/* Distance-adaptive invisible raycast hit sphere (unit sphere scaled per camera distance) */}
       <mesh
+        ref={hitboxRef}
         name={`hitbox-${node.id}`}
+        scale={Math.max(node.renderRadius * 1.06, 0.014)}
         onPointerOver={handlePointerOver}
         onPointerOut={handlePointerOut}
         onClick={handleClick}
       >
-        <sphereGeometry args={[node.hitboxRadius, 16, 16]} />
+        <sphereGeometry args={[1, 16, 16]} />
         <meshBasicMaterial
           transparent
           opacity={0}
@@ -650,54 +759,57 @@ export function CelestialBody({
       <group rotation={[0, 0, axialTiltRad]}>
         <group ref={spinGroupRef}>
           {node.category === 'station' ? (
-            /* Stylized ISS orbital station assembly */
-            <group>
-              <mesh>
-                <cylinderGeometry
-                  args={[node.renderRadius * 0.22, node.renderRadius * 0.22, node.renderRadius * 1.9, 12]}
-                />
-                <meshStandardMaterial
-                  color="#E2E8F0"
-                  metalness={0.75}
-                  roughness={0.28}
-                />
-              </mesh>
-              <mesh rotation={[0, 0, Math.PI / 2]}>
-                <boxGeometry
-                  args={[node.renderRadius * 0.14, node.renderRadius * 3.4, node.renderRadius * 0.14]}
-                />
-                <meshStandardMaterial
-                  color="#94A3B8"
-                  metalness={0.7}
-                  roughness={0.35}
-                />
-              </mesh>
-              {/* Solar array wings */}
-              <mesh position={[-node.renderRadius * 1.15, 0, 0]}>
-                <boxGeometry
-                  args={[node.renderRadius * 1.1, node.renderRadius * 0.04, node.renderRadius * 1.65]}
-                />
-                <meshStandardMaterial
-                  color="#0EA5E9"
-                  emissive="#0284C7"
-                  emissiveIntensity={0.45}
-                  metalness={0.6}
-                  roughness={0.25}
-                />
-              </mesh>
-              <mesh position={[node.renderRadius * 1.15, 0, 0]}>
-                <boxGeometry
-                  args={[node.renderRadius * 1.1, node.renderRadius * 0.04, node.renderRadius * 1.65]}
-                />
-                <meshStandardMaterial
-                  color="#0EA5E9"
-                  emissive="#0284C7"
-                  emissiveIntensity={0.45}
-                  metalness={0.6}
-                  roughness={0.25}
-                />
-              </mesh>
-            </group>
+            issModel ? (
+              <primitive object={issModel} />
+            ) : (
+              /* Compact realistic-scale procedural ISS fallback (~0.023 total wingspan) */
+              <group scale={0.42}>
+                <mesh>
+                  <cylinderGeometry
+                    args={[node.renderRadius * 0.2, node.renderRadius * 0.2, node.renderRadius * 1.7, 12]}
+                  />
+                  <meshStandardMaterial
+                    color="#E2E8F0"
+                    metalness={0.78}
+                    roughness={0.28}
+                  />
+                </mesh>
+                <mesh rotation={[0, 0, Math.PI / 2]}>
+                  <boxGeometry
+                    args={[node.renderRadius * 0.12, node.renderRadius * 3.1, node.renderRadius * 0.12]}
+                  />
+                  <meshStandardMaterial
+                    color="#94A3B8"
+                    metalness={0.72}
+                    roughness={0.35}
+                  />
+                </mesh>
+                <mesh position={[-node.renderRadius * 1.05, 0, 0]}>
+                  <boxGeometry
+                    args={[node.renderRadius * 0.95, node.renderRadius * 0.04, node.renderRadius * 1.45]}
+                  />
+                  <meshStandardMaterial
+                    color="#1E3A5F"
+                    emissive="#0284C7"
+                    emissiveIntensity={0.22}
+                    metalness={0.68}
+                    roughness={0.25}
+                  />
+                </mesh>
+                <mesh position={[node.renderRadius * 1.05, 0, 0]}>
+                  <boxGeometry
+                    args={[node.renderRadius * 0.95, node.renderRadius * 0.04, node.renderRadius * 1.45]}
+                  />
+                  <meshStandardMaterial
+                    color="#1E3A5F"
+                    emissive="#0284C7"
+                    emissiveIntensity={0.22}
+                    metalness={0.68}
+                    roughness={0.25}
+                  />
+                </mesh>
+              </group>
+            )
           ) : node.id === 'sun' ? (
             /* Sun photosphere + additive logdepthbuf corona shell */
             <>
@@ -719,22 +831,18 @@ export function CelestialBody({
               )}
             </>
           ) : (
-            /* Standard planet / moon sphere */
+            /* Pure photorealistic planet / moon sphere (no dim uncharted wash or wireframe) */
             <mesh>
-              <sphereGeometry args={[node.renderRadius, 40, 40]} />
+              <sphereGeometry args={[node.renderRadius, 48, 48]} />
               <meshStandardMaterial
                 map={activeAlbedo ?? undefined}
-                color={
-                  isUncharted && !isHovered && !isSelected
-                    ? '#8896ab'
-                    : activeAlbedo
-                      ? '#ffffff'
-                      : node.themeColor
-                }
-                roughness={node.id === 'earth' ? 0.62 : 0.82}
-                metalness={0.08}
-                emissive={isHovered || isSelected ? node.themeColor : '#000000'}
-                emissiveIntensity={isHovered || isSelected ? 0.18 : 0}
+                normalMap={node.id === 'earth' ? (remoteNormal ?? undefined) : undefined}
+                normalScale={node.id === 'earth' && remoteNormal ? EARTH_NORMAL_SCALE : undefined}
+                color={activeAlbedo ? '#ffffff' : node.themeColor}
+                roughness={node.id === 'earth' ? 0.58 : 0.8}
+                metalness={0.06}
+                emissive={isHovered ? node.themeColor : '#000000'}
+                emissiveIntensity={isHovered ? 0.1 : 0}
               />
             </mesh>
           )}
@@ -742,11 +850,11 @@ export function CelestialBody({
           {/* Earth rotating cloud shell */}
           {node.id === 'earth' && activeClouds && (
             <mesh ref={cloudsRef}>
-              <sphereGeometry args={[node.renderRadius * 1.018, 36, 36]} />
+              <sphereGeometry args={[node.renderRadius * 1.018, 40, 40]} />
               <meshStandardMaterial
                 map={activeClouds}
                 transparent
-                opacity={0.62}
+                opacity={0.58}
                 depthWrite={false}
                 roughness={0.9}
               />
@@ -756,7 +864,7 @@ export function CelestialBody({
           {/* Earth / Venus Fresnel atmosphere glow (logdepthbuf shader) */}
           {atmosphereMaterial && (
             <mesh scale={node.id === 'earth' ? 1.075 : 1.05} material={atmosphereMaterial}>
-              <sphereGeometry args={[node.renderRadius, 36, 36]} />
+              <sphereGeometry args={[node.renderRadius, 40, 40]} />
             </mesh>
           )}
 
@@ -764,13 +872,13 @@ export function CelestialBody({
           {node.id === 'saturn' && saturnRingGeometry && (
             <mesh geometry={saturnRingGeometry} rotation={[Math.PI / 2, 0, 0]}>
               <meshStandardMaterial
-                map={saturnRingTexture ?? undefined}
+                map={activeSaturnRing ?? undefined}
                 color="#F5E6C4"
                 transparent
-                opacity={0.86}
+                opacity={0.88}
                 side={THREE.DoubleSide}
                 depthWrite={false}
-                roughness={0.7}
+                roughness={0.72}
               />
             </mesh>
           )}
@@ -779,10 +887,11 @@ export function CelestialBody({
           {node.id === 'uranus' && (
             <mesh rotation={[Math.PI / 2, 0, 0]}>
               <ringGeometry
-                args={[node.renderRadius * 1.48, node.renderRadius * 1.66, 64]}
+                args={[node.renderRadius * 1.48, node.renderRadius * 1.68, 64]}
               />
               <meshBasicMaterial
-                color="#7DD3FC"
+                map={remoteRing ?? undefined}
+                color="#93C5FD"
                 transparent
                 opacity={0.28}
                 side={THREE.DoubleSide}
@@ -790,43 +899,8 @@ export function CelestialBody({
               />
             </mesh>
           )}
-
-          {/* Uncharted dim wireframe overlay */}
-          {isUncharted && (
-            <mesh scale={1.06}>
-              <icosahedronGeometry args={[node.renderRadius, 1]} />
-              <meshBasicMaterial
-                color="#64748B"
-                wireframe
-                transparent
-                opacity={isHovered || isSelected ? 0.45 : 0.22}
-                depthWrite={false}
-              />
-            </mesh>
-          )}
         </group>
       </group>
-
-      {/* 3-State Content Beacon Ring & Polar Indicator (scaled proportionally to true renderRadius) */}
-      {(hasLaunched || isHovered || isSelected) && (
-        <group>
-          <primitive object={beaconRingObject} />
-          {!isUncharted && (
-            <mesh
-              ref={beaconPinRef}
-              position={[0, node.renderRadius * 1.28, 0]}
-            >
-              <octahedronGeometry
-                args={[Math.min(0.2, Math.max(0.005, node.renderRadius * 0.1)), 0]}
-              />
-              <meshBasicMaterial
-                color={isDraftOnly ? '#F59E0B' : '#FFFFFF'}
-                toneMapped={false}
-              />
-            </mesh>
-          )}
-        </group>
-      )}
 
       {/* Bilingual Astronomical Callout (upper-right screen-space offset + 45° hairline leader + 3D occlusion) */}
       {showLabel && (

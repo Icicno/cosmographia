@@ -4,27 +4,19 @@ import {
   Component,
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from 'react';
 import Link from 'next/link';
-import { Canvas } from '@react-three/fiber';
-import * as THREE from 'three';
+import { Canvas, useFrame } from '@react-three/fiber';
 import { usePerformanceTier } from '@/hooks/usePerformanceTier';
 import { useCosmicStore } from '@/store/useCosmicStore';
-import {
-  LOGDEPTHBUF_FRAGMENT_MAIN,
-  LOGDEPTHBUF_FRAGMENT_PARS,
-  LOGDEPTHBUF_VERTEX_MAIN,
-  LOGDEPTHBUF_VERTEX_PARS,
-} from '@/shaders';
 import { CameraRig } from '@/components/canvas/CameraRig';
+import { DeepStarfieldBackdrop } from '@/components/canvas/DeepStarfieldBackdrop';
 import { EarthSpawnOverlay } from '@/components/canvas/EarthSpawnOverlay';
 import { SceneRouter } from '@/components/canvas/SceneRouter';
 import { PostEffects } from '@/components/canvas/PostEffects';
-import type { PerformanceTier } from '@/types/cosmic';
 
 export interface SceneCanvasProps {
   className?: string;
@@ -109,156 +101,26 @@ class CanvasErrorBoundary extends Component<
   }
 }
 
-function nextSeeded(state: { seed: number }): number {
-  state.seed = (Math.imul(state.seed, 1664525) + 1013904223) >>> 0;
-  return state.seed / 4294967296;
+/**
+ * Advances the global orbital clock FIRST in R3F's useFrame pipeline (before CameraRig,
+ * SolarSystem, CelestialBody, and <Html>), guaranteeing zero 1-frame phase lag or label jitter.
+ */
+function SimulationClock() {
+  useFrame((_state, rawDelta) => {
+    const store = useCosmicStore.getState();
+    if (store.viewMode !== 'solar') return;
+    if (store.isTimePaused || store.reducedMotion) return;
+    const dt = Math.min(rawDelta, 0.1);
+    store.advanceSimulationTime(dt * store.timeScale);
+  });
+  return null;
 }
 
-function CosmicBackdrop({ tier }: { tier: PerformanceTier }) {
-  const starCount = tier === 'high' ? 4500 : tier === 'medium' ? 2400 : 1100;
-
-  // Deep-space multi-spectral starfield geometry & material
-  const starfield = useMemo(() => {
-    const positions = new Float32Array(starCount * 3);
-    const colors = new Float32Array(starCount * 3);
-    const rng = { seed: 4219837 };
-
-    const palette = [
-      new THREE.Color('#dbeafe'),
-      new THREE.Color('#fef3c7'),
-      new THREE.Color('#fde68a'),
-      new THREE.Color('#e2e8f0'),
-      new THREE.Color('#bfdbfe'),
-    ];
-
-    for (let i = 0; i < starCount; i += 1) {
-      // Distribute stars on a deep celestial sphere with slight concentration near galactic plane
-      const u = nextSeeded(rng);
-      const v = nextSeeded(rng);
-      const theta = u * Math.PI * 2;
-      const bandBias = nextSeeded(rng) < 0.35 ? 0.25 : 1.0;
-      const cosPhi = (2 * v - 1) * bandBias;
-      const sinPhi = Math.sqrt(Math.max(0, 1 - cosPhi * cosPhi));
-      const radius = 1600 + nextSeeded(rng) * 2200;
-
-      positions[i * 3] = radius * sinPhi * Math.cos(theta);
-      positions[i * 3 + 1] = radius * cosPhi;
-      positions[i * 3 + 2] = radius * sinPhi * Math.sin(theta);
-
-      const base = palette[Math.floor(nextSeeded(rng) * palette.length)];
-      const brightness = 0.45 + nextSeeded(rng) * 0.55;
-      colors[i * 3] = base.r * brightness;
-      colors[i * 3 + 1] = base.g * brightness;
-      colors[i * 3 + 2] = base.b * brightness;
-    }
-
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-
-    const material = new THREE.PointsMaterial({
-      size: 2.4,
-      sizeAttenuation: false,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.85,
-      depthWrite: false,
-    });
-
-    return { geometry, material };
-  }, [starCount]);
-
-  useEffect(() => {
-    return () => {
-      starfield.geometry.dispose();
-      starfield.material.dispose();
-    };
-  }, [starfield]);
-
-  // Tilted warm-gold/amber galactic Milky Way dust band sky dome (with logdepthbuf)
-  const galacticBandMaterial = useMemo(() => {
-    return new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      uniforms: {
-        uCoreColor: { value: new THREE.Color('#c89d54') },
-        uDustColor: { value: new THREE.Color('#3b2c4a') },
-      },
-      vertexShader: /* glsl */ `
-        ${LOGDEPTHBUF_VERTEX_PARS}
-        varying vec3 vDir;
-
-        void main() {
-          vDir = normalize(position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          ${LOGDEPTHBUF_VERTEX_MAIN}
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        ${LOGDEPTHBUF_FRAGMENT_PARS}
-        uniform vec3 uCoreColor;
-        uniform vec3 uDustColor;
-        varying vec3 vDir;
-
-        float hash(vec3 p) {
-          p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
-          p *= 17.0;
-          return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-        }
-
-        float noise(vec3 x) {
-          vec3 i = floor(x);
-          vec3 f = fract(x);
-          f = f * f * (3.0 - 2.0 * f);
-          return mix(
-            mix(
-              mix(hash(i + vec3(0, 0, 0)), hash(i + vec3(1, 0, 0)), f.x),
-              mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x),
-              f.y
-            ),
-            mix(
-              mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x),
-              mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x),
-              f.y
-            ),
-            f.z
-          );
-        }
-
-        void main() {
-          float planeDist = abs(vDir.y);
-          float band = exp(-planeDist * 7.5);
-          float wideHalo = exp(-planeDist * 2.6);
-
-          float n1 = noise(vDir * 6.0);
-          float n2 = noise(vDir * 14.0) * 0.5;
-          float dustLane = smoothstep(0.32, 0.72, n1 + n2 * 0.45);
-          float rift = 1.0 - smoothstep(0.0, 0.08, planeDist) * (1.0 - dustLane) * 0.65;
-
-          vec3 col = mix(uDustColor * wideHalo * 0.35, uCoreColor * band * 0.24, dustLane);
-          col *= rift;
-          float alpha = clamp((band * 0.26 + wideHalo * 0.08) * dustLane * rift, 0.0, 0.42);
-          gl_FragColor = vec4(col, alpha);
-          ${LOGDEPTHBUF_FRAGMENT_MAIN}
-        }
-      `,
-    });
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      galacticBandMaterial.dispose();
-    };
-  }, [galacticBandMaterial]);
-
+function SolarBackdrop() {
+  const viewMode = useCosmicStore((s) => s.viewMode);
   return (
-    <group rotation={[0.48, 0.25, -0.62]} name="cosmic-galactic-backdrop">
-      <points geometry={starfield.geometry} material={starfield.material} />
-      <mesh material={galacticBandMaterial}>
-        <sphereGeometry args={[4200, 32, 24]} />
-      </mesh>
+    <group visible={viewMode === 'solar'}>
+      <DeepStarfieldBackdrop variant="solar" />
     </group>
   );
 }
@@ -267,7 +129,7 @@ export function SceneCanvas({
   className = '',
   mountPostEffects = false,
 }: SceneCanvasProps) {
-  const { dpr, tier } = usePerformanceTier();
+  const { dpr } = usePerformanceTier();
   const webglContextLost = useCosmicStore((s) => s.webglContextLost);
   const [devErrors, setDevErrors] = useState<DevErrorEntry[]>([]);
   const nextErrIdRef = useRef(1);
@@ -322,7 +184,7 @@ export function SceneCanvas({
       <div className="relative z-0 isolate h-full w-full">
         <CanvasErrorBoundary onError={pushDevError}>
           <Canvas
-          dpr={dpr}
+          dpr={[dpr[0], Math.min(dpr[1], 1.5)]}
           camera={{ position: [0, 3.5, 9], fov: 45, near: 0.002, far: 30_000 }}
           gl={{
             antialias: true,
@@ -363,8 +225,9 @@ export function SceneCanvas({
             };
           }}
         >
-          <color attach="background" args={['#04060d']} />
-          <CosmicBackdrop tier={tier} />
+          <color attach="background" args={['#020307']} />
+          <SimulationClock />
+          <SolarBackdrop />
           <CameraRig />
           <SceneRouter />
           {mountPostEffects ? <PostEffects /> : null}

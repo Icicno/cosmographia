@@ -80,7 +80,7 @@ const CONTENT_TYPE_OPTIONS: ReadonlyArray<{
   { value: 'all', label: '全部' },
   { value: 'article', label: '知识库' },
   { value: 'external', label: '精选外链' },
-  { value: 'repo', label: '仓库 / Prompt' },
+  { value: 'repo', label: '仓库' },
   { value: 'tool', label: '常用工具' },
 ];
 

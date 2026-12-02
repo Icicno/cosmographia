@@ -20,6 +20,7 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import type { CosmicContent } from '@/types/cosmic';
+import { slugifyHeading } from '@/lib/markdownToc';
 
 export interface ExternalViewProps {
   items: readonly CosmicContent[];
@@ -29,6 +30,7 @@ export interface ExternalViewProps {
   isAdmin: boolean;
   accentColor: string;
   onSelectSlug: (slug: string | null) => void;
+  onLangModeChange?: (mode: 'en' | 'zh' | 'bilingual') => void;
 }
 
 type LangDisplayMode = 'en' | 'zh' | 'bilingual';
@@ -205,6 +207,7 @@ export function ExternalView({
   isAdmin,
   accentColor,
   onSelectSlug,
+  onLangModeChange,
 }: ExternalViewProps): React.ReactElement {
   const [langModeById, setLangModeById] = useState<
     Record<string, LangDisplayMode>
@@ -241,21 +244,54 @@ export function ExternalView({
 
   const markdownComponents = useMemo<Components>(
     () => ({
-      h1: ({ children }) => (
-        <h2 className="mt-5 mb-2.5 border-b border-white/10 pb-1.5 text-lg font-semibold text-slate-100">
-          {children}
-        </h2>
-      ),
-      h2: ({ children }) => (
-        <h3 className="mt-5 mb-2 text-base font-semibold text-slate-100">
-          {children}
-        </h3>
-      ),
-      h3: ({ children }) => (
-        <h4 className="mt-4 mb-1.5 text-sm font-medium text-slate-200">
-          {children}
-        </h4>
-      ),
+      h1: ({ children }) => {
+        const id = slugifyHeading(extractNodeText(children));
+        return (
+          <h2
+            id={id}
+            data-toc-heading="true"
+            className="mt-5 mb-2.5 scroll-mt-4 border-b border-white/10 pb-1.5 text-lg font-semibold text-slate-100"
+          >
+            {children}
+          </h2>
+        );
+      },
+      h2: ({ children }) => {
+        const id = slugifyHeading(extractNodeText(children));
+        return (
+          <h3
+            id={id}
+            data-toc-heading="true"
+            className="mt-5 mb-2 scroll-mt-4 text-base font-semibold text-slate-100"
+          >
+            {children}
+          </h3>
+        );
+      },
+      h3: ({ children }) => {
+        const id = slugifyHeading(extractNodeText(children));
+        return (
+          <h4
+            id={id}
+            data-toc-heading="true"
+            className="mt-4 mb-1.5 scroll-mt-4 text-sm font-medium text-slate-200"
+          >
+            {children}
+          </h4>
+        );
+      },
+      h4: ({ children }) => {
+        const id = slugifyHeading(extractNodeText(children));
+        return (
+          <h4
+            id={id}
+            data-toc-heading="true"
+            className="mt-3.5 mb-1 scroll-mt-4 font-mono text-xs font-medium text-slate-300"
+          >
+            {children}
+          </h4>
+        );
+      },
       p: ({ children }) => (
         <p className="my-2.5 text-sm leading-7 text-slate-300">{children}</p>
       ),
@@ -620,12 +656,13 @@ export function ExternalView({
                 <button
                   key={mode}
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
                     setLangModeById((prev) => ({
                       ...prev,
                       [displayedItem.id]: mode,
-                    }))
-                  }
+                    }));
+                    onLangModeChange?.(mode);
+                  }}
                   className={`rounded-sm px-2.5 py-1 transition-colors ${
                     activeLangMode === mode
                       ? 'bg-sky-300/20 text-sky-100'

@@ -128,19 +128,22 @@ export async function GET(request: Request): Promise<NextResponse> {
 
   try {
     const prisma = getPrisma();
-    const [rows, total] = await Promise.all([
-      prisma.cosmicContent.findMany({
-        where,
-        orderBy: [
-          { pinned: 'desc' },
-          { sort_order: 'asc' },
-          { updated_at: 'desc' },
-        ],
-        take: query.limit,
-        skip: query.offset,
-      }),
-      prisma.cosmicContent.count({ where }),
-    ]);
+    const rows = await prisma.cosmicContent.findMany({
+      where,
+      orderBy: [
+        { pinned: 'desc' },
+        { sort_order: 'asc' },
+        { updated_at: 'desc' },
+      ],
+      take: query.limit,
+      skip: query.offset,
+    });
+
+    // Skip the redundant second `count(*)` DB round-trip whenever all matching rows fit in page 1
+    const total =
+      query.offset === 0 && rows.length < query.limit
+        ? rows.length
+        : await prisma.cosmicContent.count({ where });
 
     const serialized = rows.map(serializeContent);
     const items = isAdmin ? serialized : filterContentsForPublic(serialized);
@@ -192,25 +195,28 @@ export async function POST(request: Request): Promise<NextResponse> {
     const prisma = getPrisma();
 
     let finalSlug = data.slug ?? generateSlug(data.title);
-    if (!data.slug) {
-      const existing = await prisma.cosmicContent.findUnique({
-        where: { slug: finalSlug },
-        select: { id: true },
-      });
-      if (existing) {
-        const suffix = randomBytes(3).toString('hex');
-        finalSlug = `${finalSlug.slice(0, 150)}-${suffix}`;
-      }
-    }
 
-    let duplicateSourceCount = 0;
-    if (data.source_url) {
-      duplicateSourceCount = await prisma.cosmicContent.count({
-        where: {
-          source_url: data.source_url,
-          deleted_at: null,
-        },
-      });
+    // Run independent pre-insert checks in parallel to halve remote DB round-trip latency
+    const [existingSlug, duplicateSourceCount] = await Promise.all([
+      data.slug
+        ? Promise.resolve(null)
+        : prisma.cosmicContent.findUnique({
+            where: { slug: finalSlug },
+            select: { id: true },
+          }),
+      data.source_url
+        ? prisma.cosmicContent.count({
+            where: {
+              source_url: data.source_url,
+              deleted_at: null,
+            },
+          })
+        : Promise.resolve(0),
+    ]);
+
+    if (existingSlug) {
+      const suffix = randomBytes(3).toString('hex');
+      finalSlug = `${finalSlug.slice(0, 150)}-${suffix}`;
     }
 
     const created = await prisma.cosmicContent.create({

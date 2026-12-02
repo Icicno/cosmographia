@@ -167,18 +167,6 @@ async function handleUpdate(
 
   try {
     const prisma = getPrisma();
-    const existing = await prisma.cosmicContent.findFirst({
-      where,
-      select: { id: true },
-    });
-
-    if (!existing) {
-      return NextResponse.json(
-        { error: 'Content not found' },
-        { status: 404, headers: NO_STORE_HEADERS }
-      );
-    }
-
     const updateData: Prisma.CosmicContentUncheckedUpdateInput = {
       ...rest,
       ...(fetched_at !== undefined
@@ -186,16 +174,47 @@ async function handleUpdate(
         : {}),
     };
 
-    const updated = await prisma.cosmicContent.update({
-      where: { id: existing.id },
-      data: updateData,
-    });
+    // Fast path: when addressed by slug (the standard editor path), perform a single atomic
+    // UPDATE round-trip using Prisma's unique-key + filter `where` instead of SELECT then UPDATE.
+    const trimmedIdentifier = slug.trim();
+    const isDirectSlug = !UUID_REGEX.test(trimmedIdentifier);
+
+    let updated;
+    if (isDirectSlug) {
+      updated = await prisma.cosmicContent.update({
+        where: { slug: trimmedIdentifier, deleted_at: null },
+        data: updateData,
+      });
+    } else {
+      const existing = await prisma.cosmicContent.findFirst({
+        where,
+        select: { id: true },
+      });
+
+      if (!existing) {
+        return NextResponse.json(
+          { error: 'Content not found' },
+          { status: 404, headers: NO_STORE_HEADERS }
+        );
+      }
+
+      updated = await prisma.cosmicContent.update({
+        where: { id: existing.id },
+        data: updateData,
+      });
+    }
 
     return NextResponse.json(
       { item: serializeContent(updated) },
       { status: 200, headers: NO_STORE_HEADERS }
     );
   } catch (error) {
+    if (isPrismaErrorCode(error, 'P2025')) {
+      return NextResponse.json(
+        { error: 'Content not found' },
+        { status: 404, headers: NO_STORE_HEADERS }
+      );
+    }
     if (isPrismaErrorCode(error, 'P2002')) {
       return NextResponse.json(
         { error: 'A content record with this slug already exists' },
@@ -250,34 +269,53 @@ export async function DELETE(
 
   try {
     const prisma = getPrisma();
-    const existing = await prisma.cosmicContent.findFirst({
-      where,
-      select: { id: true, slug: true },
-    });
+    const deletedAt = new Date();
+    const trimmedIdentifier = slug.trim();
+    const isDirectSlug = !UUID_REGEX.test(trimmedIdentifier);
 
-    if (!existing) {
+    let target: { id: string; slug: string };
+    if (isDirectSlug) {
+      target = await prisma.cosmicContent.update({
+        where: { slug: trimmedIdentifier, deleted_at: null },
+        data: { deleted_at: deletedAt },
+        select: { id: true, slug: true },
+      });
+    } else {
+      const existing = await prisma.cosmicContent.findFirst({
+        where,
+        select: { id: true, slug: true },
+      });
+
+      if (!existing) {
+        return NextResponse.json(
+          { error: 'Content not found' },
+          { status: 404, headers: NO_STORE_HEADERS }
+        );
+      }
+
+      await prisma.cosmicContent.update({
+        where: { id: existing.id },
+        data: { deleted_at: deletedAt },
+      });
+      target = existing;
+    }
+
+    return NextResponse.json(
+      {
+        deleted: true,
+        id: target.id,
+        slug: target.slug,
+        deleted_at: deletedAt.toISOString(),
+      },
+      { status: 200, headers: NO_STORE_HEADERS }
+    );
+  } catch (error) {
+    if (isPrismaErrorCode(error, 'P2025')) {
       return NextResponse.json(
         { error: 'Content not found' },
         { status: 404, headers: NO_STORE_HEADERS }
       );
     }
-
-    const deletedAt = new Date();
-    await prisma.cosmicContent.update({
-      where: { id: existing.id },
-      data: { deleted_at: deletedAt },
-    });
-
-    return NextResponse.json(
-      {
-        deleted: true,
-        id: existing.id,
-        slug: existing.slug,
-        deleted_at: deletedAt.toISOString(),
-      },
-      { status: 200, headers: NO_STORE_HEADERS }
-    );
-  } catch {
     return NextResponse.json(
       { error: 'Failed to delete content' },
       { status: 500, headers: NO_STORE_HEADERS }

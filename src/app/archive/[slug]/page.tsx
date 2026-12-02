@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -16,7 +17,7 @@ export const dynamic = 'force-dynamic';
 const CONTENT_TYPE_LABELS: Record<ContentType, string> = {
   article: '知识库',
   external: '精选外链',
-  repo: '仓库 / Prompts',
+  repo: '仓库',
   tool: '常用工具',
 };
 
@@ -197,40 +198,43 @@ const MARKDOWN_COMPONENTS: Components = {
   td: ({ children }) => <td className="px-3.5 py-2.5 align-top">{children}</td>,
 };
 
-async function loadPublicContentBySlug(rawSlug: string): Promise<DetailLoadResult> {
-  const slug = normalizeSlugParam(rawSlug);
-  if (!slug || slug.length > 160) {
-    return { content: null, dbUnavailable: false };
-  }
-
-  if (!process.env.DATABASE_URL?.trim()) {
-    return { content: null, dbUnavailable: true };
-  }
-
-  try {
-    const prisma = getPrisma();
-    const row = await prisma.cosmicContent.findFirst({
-      where: {
-        slug,
-        deleted_at: null,
-        status: 'published',
-        visibility: {
-          not: 'admin_only',
-        },
-      },
-    });
-
-    if (!row) {
+// Deduplicate the identical query made by `generateMetadata` and `ArchiveDetailPage` within one SSR request
+const loadPublicContentBySlug = cache(
+  async (rawSlug: string): Promise<DetailLoadResult> => {
+    const slug = normalizeSlugParam(rawSlug);
+    if (!slug || slug.length > 160) {
       return { content: null, dbUnavailable: false };
     }
 
-    const serialized = serializeContent(row);
-    const sanitized = sanitizeContentForPublic(serialized);
-    return { content: sanitized, dbUnavailable: false };
-  } catch {
-    return { content: null, dbUnavailable: true };
+    if (!process.env.DATABASE_URL?.trim()) {
+      return { content: null, dbUnavailable: true };
+    }
+
+    try {
+      const prisma = getPrisma();
+      const row = await prisma.cosmicContent.findFirst({
+        where: {
+          slug,
+          deleted_at: null,
+          status: 'published',
+          visibility: {
+            not: 'admin_only',
+          },
+        },
+      });
+
+      if (!row) {
+        return { content: null, dbUnavailable: false };
+      }
+
+      const serialized = serializeContent(row);
+      const sanitized = sanitizeContentForPublic(serialized);
+      return { content: sanitized, dbUnavailable: false };
+    } catch {
+      return { content: null, dbUnavailable: true };
+    }
   }
-}
+);
 
 export async function generateMetadata({
   params,

@@ -6,6 +6,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import gsap from 'gsap';
 import { getCelestialById } from '@/data/celestialCatalog';
+import { equatorialToCartesian } from '@/lib/astro';
 import { getBodyPosition } from '@/lib/orbits';
 import { auToSceneDistance, clamp } from '@/lib/scale';
 import { useCosmicStore } from '@/store/useCosmicStore';
@@ -57,8 +58,10 @@ interface ScratchPool {
 
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
 const DEFAULT_FOV = 45;
+const DEEP_SPACE_FOV = 82;
+const DEEP_SPACE_FOCUS_FOV = 34;
+const DEEP_SPACE_FOCUS_RADIUS = 10;
 const ASCEND_PEAK_FOV = 58;
-const DRAWER_LEFT_SHIFT_NDC = 1 / 3;
 
 const MARS_ORBIT_RADIUS = auToSceneDistance(1.524);
 const JUPITER_ORBIT_RADIUS = auToSceneDistance(5.203);
@@ -71,11 +74,56 @@ export const SOLAR_OVERVIEW_CAMERA_POSITION: readonly [number, number, number] =
 
 export const SOLAR_OVERVIEW_TARGET: readonly [number, number, number] = [0, 0, 0];
 
-const MILKY_WAY_OVERVIEW_POSITION: readonly [number, number, number] = [0, 56, 94];
+const MILKY_WAY_OVERVIEW_POSITION: readonly [number, number, number] = [0, 50, 86];
 const MILKY_WAY_OVERVIEW_TARGET: readonly [number, number, number] = [0, 0, 0];
 
-const DEEP_SPACE_OVERVIEW_POSITION: readonly [number, number, number] = [0, 0.2, 2.4];
+// Orient initial Deep Space camera inside the 3D parallax star shell looking straight at the Galactic Core
+const _gcDir = equatorialToCartesian(17.7611, -29.0078, 1);
+const DEEP_SPACE_OVERVIEW_POSITION: readonly [number, number, number] = [
+  -_gcDir[0] * 18,
+  -_gcDir[1] * 18,
+  -_gcDir[2] * 18,
+];
 const DEEP_SPACE_OVERVIEW_TARGET: readonly [number, number, number] = [0, 0, 0];
+
+/**
+ * Compute horizontal off-axis frustum shift fraction `[0, 0.36]` so a focused celestial
+ * body stays dead-center inside the unobstructed left viewport while `OrbitControls.target`
+ * remains locked on the body's true 3D center (zero orbit drift when dragging).
+ */
+function computeDesiredDrawerShiftFrac(
+  viewportWidth: number,
+  drawerOpen: boolean,
+  drawerTempHidden: boolean,
+  drawerExpanded: boolean
+): number {
+  if (!drawerOpen || drawerTempHidden || viewportWidth < 768) {
+    return 0;
+  }
+  const marginPx = 16;
+  const drawerPx = drawerExpanded
+    ? Math.min(920, viewportWidth * 0.62)
+    : Math.min(460, Math.max(340, viewportWidth * 0.3));
+  const occupiedFraction = clamp((drawerPx + marginPx) / Math.max(1, viewportWidth), 0, 0.68);
+  return occupiedFraction * 0.5;
+}
+
+function applyCameraHorizontalOffset(
+  camera: THREE.Camera,
+  width: number,
+  height: number,
+  shiftFrac: number
+): void {
+  if (!isPerspectiveCamera(camera) || width <= 0 || height <= 0) return;
+  const offsetPx = shiftFrac * width;
+  if (Math.abs(offsetPx) < 0.25) {
+    if (camera.view && camera.view.enabled) {
+      camera.clearViewOffset();
+    }
+    return;
+  }
+  camera.setViewOffset(width, height, offsetPx, 0, width, height);
+}
 
 function createScratchPool(): ScratchPool {
   return {
@@ -230,13 +278,22 @@ function getFocusDistance(body: CelestialNode): number {
     // Extra clearance for Saturn's wide ring plane
     return radius * 5.6;
   }
-  if (body.viewMode === 'milky_way') {
-    return Math.max(radius * 4.6, 8.5);
+  if (body.id === 'm87_blackhole') {
+    return 16.5;
   }
-  if (body.category === 'station' || body.category === 'comet') {
+  if (body.id === 'crab_pulsar') {
+    return 12.2;
+  }
+  if (body.viewMode === 'milky_way') {
+    return Math.max(radius * 4.6, 9.5);
+  }
+  if (body.category === 'station') {
+    return radius * 3.8;
+  }
+  if (body.category === 'comet') {
     return radius * 6.5;
   }
-  return radius * 4.4;
+  return radius * 4.2;
 }
 
 /**
@@ -281,46 +338,47 @@ function computeBodyApproachDirection(
 }
 
 /**
- * Compute camera position and look-at target for focusing `body` at `shiftNdc`
- * left of viewport center (default `1/3`, placing the body ~1/3 from the left edge
- * to leave right-hand viewport space clear for InspectDrawer).
+ * Compute camera position and look-at target for focusing `body`.
+ * `outTarget` ALWAYS locks strictly onto the body's true 3D center (`outBodyPos`);
+ * horizontal framing clearance for the right drawer is applied via `camera.setViewOffset`
+ * so orbiting 360° rotates cleanly around the planet without ever drifting behind the drawer.
  */
 function computeBodyFocusPose(
   body: CelestialNode,
   simTimeDays: number,
+  viewMode: ViewMode,
   approachDir: THREE.Vector3,
-  shiftNdc: number,
-  fovDeg: number,
-  aspect: number,
   scratch: ScratchPool,
   outBodyPos: THREE.Vector3,
   outCam: THREE.Vector3,
   outTarget: THREE.Vector3
 ): void {
+  // In Deep Space Sphere mode, nodes live on the J2000 celestial sphere at (raHours, decDeg).
+  // Aim outward from the sky-sphere center (0, 0, 0) straight at the object's equatorial direction.
+  if (viewMode === 'deep_space' && body.equatorial) {
+    const [dx, dy, dz] = equatorialToCartesian(
+      body.equatorial.raHours,
+      body.equatorial.decDeg,
+      1
+    );
+    outBodyPos.set(0, 0, 0);
+    outTarget.set(0, 0, 0);
+    outCam.set(
+      -dx * DEEP_SPACE_FOCUS_RADIUS,
+      -dy * DEEP_SPACE_FOCUS_RADIUS,
+      -dz * DEEP_SPACE_FOCUS_RADIUS
+    );
+    return;
+  }
+
   const tuple = getBodyPosition(body.id, simTimeDays);
   outBodyPos.set(tuple[0], tuple[1], tuple[2]);
 
   const distance = getFocusDistance(body);
   scratch.viewDir.copy(approachDir).normalize();
-  scratch.viewForward.copy(scratch.viewDir).negate();
 
-  scratch.cameraRight.crossVectors(scratch.viewForward, WORLD_UP);
-  if (scratch.cameraRight.lengthSq() < 1e-6) {
-    scratch.cameraRight.set(1, 0, 0);
-  } else {
-    scratch.cameraRight.normalize();
-  }
-
-  const safeAspect = clamp(aspect, 0.75, 3.0);
-  const halfHeight = distance * Math.tan(THREE.MathUtils.degToRad(fovDeg * 0.5));
-  const halfWidth = halfHeight * safeAspect;
-  const rightOffset = shiftNdc * halfWidth;
-
-  outTarget.copy(outBodyPos).addScaledVector(scratch.cameraRight, rightOffset);
-  outCam
-    .copy(outBodyPos)
-    .addScaledVector(scratch.viewDir, distance)
-    .addScaledVector(scratch.cameraRight, rightOffset);
+  outTarget.copy(outBodyPos);
+  outCam.copy(outBodyPos).addScaledVector(scratch.viewDir, distance);
 }
 
 /**
@@ -409,27 +467,106 @@ export function CameraRig({ enabled = true }: CameraRigProps = {}) {
   const prevHasLaunchedRef = useRef<boolean>(hasLaunched);
   const prevIsLaunchingRef = useRef<boolean>(isLaunching);
   const prevSelectedBodyIdRef = useRef<string | null>(selectedBodyId);
-  const viewportAspectRef = useRef<number>(16 / 9);
+  const viewportWidthRef = useRef<number>(1280);
+  const viewportHeightRef = useRef<number>(720);
 
   useEffect(() => {
     enabledRef.current = enabled;
   }, [enabled]);
 
   useEffect(() => {
-    if (viewportHeight > 0) {
-      viewportAspectRef.current = viewportWidth / viewportHeight;
+    if (viewportWidth > 0 && viewportHeight > 0) {
+      viewportWidthRef.current = viewportWidth;
+      viewportHeightRef.current = viewportHeight;
+      applyCameraHorizontalOffset(
+        getThree().camera,
+        viewportWidth,
+        viewportHeight,
+        currentShiftRef.current
+      );
     }
-  }, [viewportWidth, viewportHeight]);
+  }, [viewportWidth, viewportHeight, getThree]);
 
-  // Ensure GSAP tweens are always cleaned up on unmount
+  // Ensure GSAP tweens & camera view offset are always cleaned up on unmount
   useEffect(() => {
     return () => {
       if (activeTweenRef.current) {
         activeTweenRef.current.kill();
         activeTweenRef.current = null;
       }
+      const cam = getThree().camera;
+      if (isPerspectiveCamera(cam) && cam.view?.enabled) {
+        cam.clearViewOffset();
+      }
     };
-  }, []);
+  }, [getThree]);
+
+  // Listen for Deep Space constellation quick-index slew requests from PlanetRail
+  useEffect(() => {
+    if (viewMode !== 'deep_space' || typeof window === 'undefined') return;
+
+    const handleFocusConstellation = (rawEvent: Event) => {
+      const event = rawEvent as CustomEvent<{
+        id?: string;
+        raHours?: number;
+        decDeg?: number;
+      }>;
+      const raHours = event.detail?.raHours;
+      const decDeg = event.detail?.decDeg;
+      if (typeof raHours !== 'number' || typeof decDeg !== 'number') return;
+
+      const camera = getThree().camera;
+      const scratch = ensureScratch(scratchRef);
+      const controls = controlsRef.current;
+      const state = useCosmicStore.getState();
+      const reduced = isReducedMotionActive(state.reducedMotion);
+
+      if (activeTweenRef.current) {
+        activeTweenRef.current.kill();
+        activeTweenRef.current = null;
+      }
+
+      const [dx, dy, dz] = equatorialToCartesian(raHours, decDeg, 1);
+      const radius = clamp(camera.position.length(), 10, 32);
+      scratch.startCam.copy(camera.position);
+      scratch.destCam.set(-dx * radius, -dy * radius, -dz * radius);
+      if (controls) {
+        scratch.startTarget.copy(controls.target);
+        controls.enabled = false;
+      } else {
+        scratch.startTarget.set(0, 0, 0);
+      }
+      scratch.destTarget.set(0, 0, 0);
+      startFovRef.current = isPerspectiveCamera(camera) ? camera.fov : DEEP_SPACE_FOV;
+      tweenProgressRef.current.progress = 0;
+      lockedBodyIdRef.current = null;
+      modeRef.current = 'skip_settling';
+
+      activeTweenRef.current = gsap.to(tweenProgressRef.current, {
+        progress: 1,
+        duration: reduced ? 0.25 : 1.05,
+        ease: 'power3.inOut',
+        onComplete: () => {
+          activeTweenRef.current = null;
+          camera.position.copy(scratch.destCam);
+          setCameraFov(camera, DEEP_SPACE_FOV);
+          const ctrl = controlsRef.current;
+          if (ctrl) {
+            ctrl.target.copy(scratch.destTarget);
+            syncOrbitControlsImmediate(ctrl);
+          } else {
+            camera.lookAt(scratch.destTarget);
+          }
+          modeRef.current = 'free';
+        },
+      });
+    };
+
+    window.addEventListener('cosmographia:focus-constellation', handleFocusConstellation);
+    return () => {
+      window.removeEventListener('cosmographia:focus-constellation', handleFocusConstellation);
+    };
+  }, [viewMode, getThree]);
 
   // State-machine orchestration for mount, ascend, skip, body fly-to, release, and view switches
   useEffect(() => {
@@ -438,7 +575,6 @@ export function CameraRig({ enabled = true }: CameraRigProps = {}) {
     const controls = controlsRef.current;
     const state = useCosmicStore.getState();
     const reduced = isReducedMotionActive(state.reducedMotion);
-    const aspect = viewportAspectRef.current;
 
     const killActiveTween = () => {
       if (activeTweenRef.current) {
@@ -468,31 +604,42 @@ export function CameraRig({ enabled = true }: CameraRigProps = {}) {
         scratch.flyApproachDir
       );
 
-      const desiredShift =
-        state.drawerOpen && !state.drawerTempHidden ? DRAWER_LEFT_SHIFT_NDC : 0;
+      const desiredShift = computeDesiredDrawerShiftFrac(
+        viewportWidthRef.current,
+        state.drawerOpen,
+        state.drawerTempHidden,
+        state.drawerExpanded
+      );
+
+      const targetFocusFov =
+        viewMode === 'deep_space' && body.equatorial ? DEEP_SPACE_FOCUS_FOV : DEFAULT_FOV;
 
       if (immediateSnap) {
         computeBodyFocusPose(
           body,
           state.simulationTime,
+          viewMode,
           scratch.flyApproachDir,
-          desiredShift,
-          DEFAULT_FOV,
-          aspect,
           scratch,
           scratch.prevBodyPos,
           scratch.destCam,
           scratch.destTarget
         );
         camera.position.copy(scratch.destCam);
-        setCameraFov(camera, DEFAULT_FOV);
+        setCameraFov(camera, targetFocusFov);
+        currentShiftRef.current = desiredShift;
+        applyCameraHorizontalOffset(
+          camera,
+          viewportWidthRef.current,
+          viewportHeightRef.current,
+          desiredShift
+        );
         if (controls) {
           controls.target.copy(scratch.destTarget);
           syncOrbitControlsImmediate(controls);
         } else {
           camera.lookAt(scratch.destTarget);
         }
-        currentShiftRef.current = desiredShift;
         modeRef.current = 'locked_on_body';
         if (!state.hasLaunched) {
           state.setHasLaunched(true);
@@ -507,13 +654,17 @@ export function CameraRig({ enabled = true }: CameraRigProps = {}) {
       } else {
         scratch.startTarget.set(0, 0, 0);
       }
-      startFovRef.current = isPerspectiveCamera(camera) ? camera.fov : DEFAULT_FOV;
+      startFovRef.current = isPerspectiveCamera(camera)
+        ? camera.fov
+        : viewMode === 'deep_space'
+          ? DEEP_SPACE_FOV
+          : DEFAULT_FOV;
       tweenProgressRef.current.progress = 0;
       modeRef.current = 'flying_to_body';
 
       activeTweenRef.current = gsap.to(tweenProgressRef.current, {
         progress: 1,
-        duration: reduced ? 0.4 : 1.35,
+        duration: reduced ? 0.4 : viewMode === 'deep_space' ? 1.05 : 1.35,
         ease: 'power3.inOut',
         onComplete: () => {
           activeTweenRef.current = null;
@@ -526,24 +677,35 @@ export function CameraRig({ enabled = true }: CameraRigProps = {}) {
             return;
           }
 
-          const finalShift =
-            latest.drawerOpen && !latest.drawerTempHidden
-              ? DRAWER_LEFT_SHIFT_NDC
-              : 0;
+          const finalShift = computeDesiredDrawerShiftFrac(
+            viewportWidthRef.current,
+            latest.drawerOpen,
+            latest.drawerTempHidden,
+            latest.drawerExpanded
+          );
+          const finalFov =
+            latest.viewMode === 'deep_space' && latestBody.equatorial
+              ? DEEP_SPACE_FOCUS_FOV
+              : DEFAULT_FOV;
           computeBodyFocusPose(
             latestBody,
             latest.simulationTime,
+            latest.viewMode,
             scratch.flyApproachDir,
-            finalShift,
-            DEFAULT_FOV,
-            viewportAspectRef.current,
             scratch,
             scratch.prevBodyPos,
             scratch.destCam,
             scratch.destTarget
           );
           camera.position.copy(scratch.destCam);
-          setCameraFov(camera, DEFAULT_FOV);
+          setCameraFov(camera, finalFov);
+          currentShiftRef.current = finalShift;
+          applyCameraHorizontalOffset(
+            camera,
+            viewportWidthRef.current,
+            viewportHeightRef.current,
+            finalShift
+          );
           const ctrl = controlsRef.current;
           if (ctrl) {
             ctrl.target.copy(scratch.destTarget);
@@ -551,7 +713,6 @@ export function CameraRig({ enabled = true }: CameraRigProps = {}) {
           } else {
             camera.lookAt(scratch.destTarget);
           }
-          currentShiftRef.current = finalShift;
           modeRef.current = 'locked_on_body';
           if (!latest.hasLaunched) {
             latest.setHasLaunched(true);
@@ -633,6 +794,12 @@ export function CameraRig({ enabled = true }: CameraRigProps = {}) {
       killActiveTween();
       lockedBodyIdRef.current = null;
       currentShiftRef.current = 0;
+      applyCameraHorizontalOffset(
+        camera,
+        viewportWidthRef.current,
+        viewportHeightRef.current,
+        0
+      );
 
       scratch.startCam.copy(camera.position);
       if (controls) {
@@ -641,8 +808,19 @@ export function CameraRig({ enabled = true }: CameraRigProps = {}) {
       } else {
         scratch.startTarget.set(0, 0, 0);
       }
-      getOverviewPose(targetView, scratch.destCam, scratch.destTarget);
-      startFovRef.current = isPerspectiveCamera(camera) ? camera.fov : DEFAULT_FOV;
+      if (targetView === 'deep_space' && nextMode === 'releasing_lock') {
+        // Stay aimed at the current sky region while smoothly zooming FOV back out to wide sky view
+        scratch.destTarget.set(0, 0, 0);
+        if (scratch.startCam.lengthSq() > 1e-4) {
+          scratch.destCam.copy(scratch.startCam).normalize().multiplyScalar(18);
+        } else {
+          getOverviewPose('deep_space', scratch.destCam, scratch.destTarget);
+        }
+      } else {
+        getOverviewPose(targetView, scratch.destCam, scratch.destTarget);
+      }
+      const targetOverviewFov = targetView === 'deep_space' ? DEEP_SPACE_FOV : DEFAULT_FOV;
+      startFovRef.current = isPerspectiveCamera(camera) ? camera.fov : targetOverviewFov;
       tweenProgressRef.current.progress = 0;
       modeRef.current = nextMode;
 
@@ -653,7 +831,7 @@ export function CameraRig({ enabled = true }: CameraRigProps = {}) {
         onComplete: () => {
           activeTweenRef.current = null;
           camera.position.copy(scratch.destCam);
-          setCameraFov(camera, DEFAULT_FOV);
+          setCameraFov(camera, targetOverviewFov);
           const ctrl = controlsRef.current;
           if (ctrl) {
             ctrl.target.copy(scratch.destTarget);
@@ -746,7 +924,7 @@ export function CameraRig({ enabled = true }: CameraRigProps = {}) {
       killActiveTween();
       getOverviewPose(viewMode, scratch.destCam, scratch.destTarget);
       camera.position.copy(scratch.destCam);
-      setCameraFov(camera, DEFAULT_FOV);
+      setCameraFov(camera, viewMode === 'deep_space' ? DEEP_SPACE_FOV : DEFAULT_FOV);
       if (controls) {
         controls.target.copy(scratch.destTarget);
         syncOrbitControlsImmediate(controls);
@@ -754,6 +932,12 @@ export function CameraRig({ enabled = true }: CameraRigProps = {}) {
         camera.lookAt(scratch.destTarget);
       }
       currentShiftRef.current = 0;
+      applyCameraHorizontalOffset(
+        camera,
+        viewportWidthRef.current,
+        viewportHeightRef.current,
+        0
+      );
 
       if (selectedBodyId !== null) {
         beginFlyToBody(selectedBodyId, false);
@@ -804,13 +988,44 @@ export function CameraRig({ enabled = true }: CameraRigProps = {}) {
     const state = useCosmicStore.getState();
     const mode = modeRef.current;
 
-    // Keep OrbitControls strictly yielded during automated camera choreography
+    // Keep OrbitControls strictly yielded during automated camera choreography,
+    // and disable panning while locked on a body so 360° inspection stays centered on it.
     if (controls) {
       const shouldEnableControls =
         enabledRef.current && (mode === 'free' || mode === 'locked_on_body');
       if (controls.enabled !== shouldEnableControls) {
         controls.enabled = shouldEnableControls;
       }
+      const shouldEnablePan =
+        state.viewMode !== 'deep_space' && mode !== 'locked_on_body';
+      if (controls.enablePan !== shouldEnablePan) {
+        controls.enablePan = shouldEnablePan;
+      }
+    }
+
+    // Smoothly interpolate off-axis horizontal frustum shift for the right-hand InspectDrawer
+    const targetShiftFrac =
+      mode === 'locked_on_body' || mode === 'flying_to_body'
+        ? computeDesiredDrawerShiftFrac(
+            viewportWidthRef.current,
+            state.drawerOpen,
+            state.drawerTempHidden,
+            state.drawerExpanded
+          )
+        : 0;
+    const shiftDiff = targetShiftFrac - currentShiftRef.current;
+    if (Math.abs(shiftDiff) > 1e-4) {
+      const reduced = isReducedMotionActive(state.reducedMotion);
+      const blend = reduced ? 1 : 1 - Math.exp(-9 * dt);
+      const nextShift =
+        Math.abs(shiftDiff) < 5e-4 ? targetShiftFrac : currentShiftRef.current + shiftDiff * blend;
+      currentShiftRef.current = nextShift;
+      applyCameraHorizontalOffset(
+        camera,
+        viewportWidthRef.current,
+        viewportHeightRef.current,
+        nextShift
+      );
     }
 
     if (mode === 'earth_spawn') {
@@ -894,10 +1109,23 @@ export function CameraRig({ enabled = true }: CameraRigProps = {}) {
 
     if (mode === 'skip_settling' || mode === 'releasing_lock') {
       const p = clamp(tweenProgressRef.current.progress, 0, 1);
-      scratch.tempB.lerpVectors(scratch.startCam, scratch.destCam, p);
+      if (state.viewMode === 'deep_space') {
+        // Spherical arc slew around origin so switching constellations never passes through (0,0,0)
+        const startR = Math.max(1, scratch.startCam.length());
+        const destR = Math.max(1, scratch.destCam.length());
+        const r = THREE.MathUtils.lerp(startR, destR, p);
+        scratch.tempB.lerpVectors(scratch.startCam, scratch.destCam, p);
+        if (scratch.tempB.lengthSq() < 1e-4) {
+          scratch.tempB.set(0, 1, 0);
+        }
+        scratch.tempB.normalize().multiplyScalar(r);
+      } else {
+        scratch.tempB.lerpVectors(scratch.startCam, scratch.destCam, p);
+      }
       camera.position.copy(scratch.tempB);
       scratch.tempA.lerpVectors(scratch.startTarget, scratch.destTarget, p);
-      const fov = THREE.MathUtils.lerp(startFovRef.current, DEFAULT_FOV, p);
+      const targetFov = state.viewMode === 'deep_space' ? DEEP_SPACE_FOV : DEFAULT_FOV;
+      const fov = THREE.MathUtils.lerp(startFovRef.current, targetFov, p);
       setCameraFov(camera, fov);
 
       if (controls) {
@@ -916,37 +1144,48 @@ export function CameraRig({ enabled = true }: CameraRigProps = {}) {
       }
 
       const p = clamp(tweenProgressRef.current.progress, 0, 1);
-      const desiredShift =
-        state.drawerOpen && !state.drawerTempHidden ? DRAWER_LEFT_SHIFT_NDC : 0;
 
       // Recompute live orbital destination so moving planets/moons are met with zero snap
       computeBodyFocusPose(
         body,
         state.simulationTime,
+        state.viewMode,
         scratch.flyApproachDir,
-        desiredShift,
-        DEFAULT_FOV,
-        viewportAspectRef.current,
         scratch,
         scratch.prevBodyPos,
         scratch.destCam,
         scratch.destTarget
       );
 
-      scratch.tempB.lerpVectors(scratch.startCam, scratch.destCam, p);
+      if (state.viewMode === 'deep_space' && body.equatorial) {
+        // Smooth spherical arc slew around (0, 0, 0) + telescopic FOV zoom straight onto the J2000 object
+        const startR = Math.max(1, scratch.startCam.length());
+        const destR = Math.max(1, scratch.destCam.length());
+        const r = THREE.MathUtils.lerp(startR, destR, p);
+        scratch.tempB.lerpVectors(scratch.startCam, scratch.destCam, p);
+        if (scratch.tempB.lengthSq() < 1e-4) {
+          scratch.tempB.set(0, 1, 0);
+        }
+        scratch.tempB.normalize().multiplyScalar(r);
+        camera.position.copy(scratch.tempB);
+        scratch.tempA.lerpVectors(scratch.startTarget, scratch.destTarget, p);
+        const fov = THREE.MathUtils.lerp(startFovRef.current, DEEP_SPACE_FOCUS_FOV, p);
+        setCameraFov(camera, fov);
+      } else {
+        scratch.tempB.lerpVectors(scratch.startCam, scratch.destCam, p);
 
-      // Gentle upward arc on long interplanetary hops to avoid clipping through the Sun
-      if (!isReducedMotionActive(state.reducedMotion)) {
-        const hopDistance = scratch.startCam.distanceTo(scratch.destCam);
-        const arcLift = Math.min(hopDistance * 0.12, 10) * Math.sin(Math.PI * p);
-        scratch.tempB.y += arcLift;
+        // Gentle upward arc on long interplanetary hops to avoid clipping through the Sun
+        if (!isReducedMotionActive(state.reducedMotion)) {
+          const hopDistance = scratch.startCam.distanceTo(scratch.destCam);
+          const arcLift = Math.min(hopDistance * 0.12, 10) * Math.sin(Math.PI * p);
+          scratch.tempB.y += arcLift;
+        }
+
+        camera.position.copy(scratch.tempB);
+        scratch.tempA.lerpVectors(scratch.startTarget, scratch.destTarget, p);
+        const fov = THREE.MathUtils.lerp(startFovRef.current, DEFAULT_FOV, p);
+        setCameraFov(camera, fov);
       }
-
-      camera.position.copy(scratch.tempB);
-      scratch.tempA.lerpVectors(scratch.startTarget, scratch.destTarget, p);
-      const fov = THREE.MathUtils.lerp(startFovRef.current, DEFAULT_FOV, p);
-      setCameraFov(camera, fov);
-      currentShiftRef.current = desiredShift;
 
       if (controls) {
         controls.target.copy(scratch.tempA);
@@ -962,52 +1201,34 @@ export function CameraRig({ enabled = true }: CameraRigProps = {}) {
         return;
       }
 
-      // Synchronously track live orbital motion delta from `orbits.ts`
+      // In Deep Space Sphere mode, objects are fixed on the J2000 sky dome around (0, 0, 0)
+      if (state.viewMode === 'deep_space') {
+        if (controls) {
+          controls.target.set(0, 0, 0);
+        }
+        return;
+      }
+
+      // Synchronously track live orbital motion delta from `orbits.ts` while keeping
+      // OrbitControls.target strictly pinned to the planet's exact 3D center.
       const tuple = getBodyPosition(bodyId, state.simulationTime);
       scratch.bodyPos.set(tuple[0], tuple[1], tuple[2]);
       scratch.delta.subVectors(scratch.bodyPos, scratch.prevBodyPos);
 
       if (scratch.delta.lengthSq() > 1e-12) {
         camera.position.add(scratch.delta);
-        if (controls) {
-          controls.target.add(scratch.delta);
-        }
         scratch.prevBodyPos.copy(scratch.bodyPos);
       }
-
-      // Smoothly adjust lateral 1/3 offset when drawer hides/restores while locked on the body
-      const desiredShift =
-        state.drawerOpen && !state.drawerTempHidden ? DRAWER_LEFT_SHIFT_NDC : 0;
-      const shiftDiff = desiredShift - currentShiftRef.current;
-
-      if (Math.abs(shiftDiff) > 1e-4 && controls) {
-        const reduced = isReducedMotionActive(state.reducedMotion);
-        const blend = reduced ? 1 : 1 - Math.exp(-8 * dt);
-        const nextShift = currentShiftRef.current + shiftDiff * blend;
-        const deltaShift = nextShift - currentShiftRef.current;
-
-        const dist = camera.position.distanceTo(controls.target);
-        const fov = isPerspectiveCamera(camera) ? camera.fov : DEFAULT_FOV;
-        const halfWidth =
-          dist *
-          Math.tan(THREE.MathUtils.degToRad(fov * 0.5)) *
-          clamp(viewportAspectRef.current, 0.75, 3.0);
-
-        // Extract camera's current world right axis without allocation
-        scratch.cameraRight.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
-        const lateralMove = deltaShift * halfWidth;
-
-        camera.position.addScaledVector(scratch.cameraRight, lateralMove);
-        controls.target.addScaledVector(scratch.cameraRight, lateralMove);
-        currentShiftRef.current = nextShift;
+      if (controls) {
+        controls.target.copy(scratch.bodyPos);
       }
     }
   });
 
   const minDistance =
-    viewMode === 'deep_space' ? 0.05 : viewMode === 'milky_way' ? 4 : 0.04;
+    viewMode === 'deep_space' ? 0.5 : viewMode === 'milky_way' ? 4 : 0.04;
   const maxDistance =
-    viewMode === 'deep_space' ? 14 : viewMode === 'milky_way' ? 280 : 420;
+    viewMode === 'deep_space' ? 58 : viewMode === 'milky_way' ? 280 : 420;
 
   return (
     <OrbitControls

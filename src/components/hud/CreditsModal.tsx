@@ -41,6 +41,13 @@ const CREDIT_SOURCES: readonly CreditSource[] = [
     scopeZh: '经开源授权核实的真实色温恒星表子集（赤经、赤纬、视星等与 B-V 色指数，驱动深空天球）。',
     url: 'https://github.com/astronexus/HYG-Database',
   },
+  {
+    id: 'stellarium-art',
+    name: 'Johan Meuris / Stellarium',
+    license: 'Free Art License 1.3',
+    scopeZh: '深空天球 20 个古典星座插画与 J2000 三星锚点配准数据（经银灰哑光透明通道风格化处理）。',
+    url: 'https://github.com/Stellarium/stellarium/tree/master/skycultures/modern',
+  },
 ];
 
 function isEditableElement(target: EventTarget | null): boolean {

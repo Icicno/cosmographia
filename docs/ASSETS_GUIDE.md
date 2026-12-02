@@ -76,12 +76,12 @@ brew install webp imagemagick
 ### 3.1 单张标准行星贴图转 2K WebP（`2048×1024`）
 
 ```bash
-magick raw/2k_mars.jpg \
+magick raw/2k_venus.jpg \
   -resize 2048x1024! \
   -strip \
   -quality 84 \
   -define webp:method=6 \
-  dist/textures/mars_albedo_2k.webp
+  dist/textures/venus_albedo_2k.webp
 ```
 
 ### 3.2 地球特写转 4K WebP（`4096×2048`，全站唯一 4K）
@@ -97,9 +97,19 @@ magick raw/earth_normal_map.tif \
   -resize 4096x2048! -strip -quality 90 -define webp:method=6 \
   dist/textures/earth_normal_4k.webp
 
-# 地球云层 Clouds（4K，保留 Alpha 透明通道）
-magick raw/earth_clouds.png \
-  -resize 4096x2048! -strip -quality 84 -define webp:alpha-quality=90 -define webp:method=6 \
+# 地球云层 Clouds（4K；若原图为黑底白云 JPG，需将亮度转为 Alpha 透明通道并置白 RGB）
+magick raw/earth_clouds.jpg \
+  -resize 4096x2048! -alpha copy -channel RGB -evaluate set 100% +channel \
+  -strip -quality 82 -define webp:alpha-quality=88 -define webp:method=6 \
+  dist/textures/earth_clouds_4k.webp
+
+## 保持 4K 分辨率，压缩大小（WebP 的 Alpha 通道走的是类无损压缩而非 VP8 有损 DCT，4K 高频云雾噪点在 alpha-quality=88 下几乎压缩不动）
+magick raw/earth_clouds.jpg \
+  -resize 4096x2048! \
+  -alpha copy -channel RGB -evaluate set 100% +channel \
+  -strip -quality 80 \
+  -define webp:alpha-compression=1 -define webp:alpha-filtering=2 \
+  -define webp:alpha-quality=50 -define webp:method=6 \
   dist/textures/earth_clouds_4k.webp
 
 # 地球夜景灯光 Night（4K）
@@ -111,7 +121,7 @@ magick raw/earth_nightmap.jpg \
 ### 3.3 土星环（必须保留 Alpha 透明通道）
 
 ```bash
-magick raw/saturn_ring_alpha.png \
+magick raw/2k_saturn_ring_alpha.png \
   -resize 2048x256! -strip -quality 88 -define webp:alpha-quality=95 -define webp:method=6 \
   dist/textures/saturn_ring_2k.webp
 ```
@@ -120,6 +130,7 @@ magick raw/saturn_ring_alpha.png \
 
 * 2K WebP 行星贴图单张目标体积：`150 KB – 450 KB`
 * 4K WebP 地球贴图单张目标体积：`500 KB – 1.4 MB`
+* 古典星座插画 WebP（本地归档于 `.gitignore` 忽略目录 `raw/textures/constellations/*.webp` 与打包目录 `dist/textures/constellations/*.webp`，20 张 512×512 透明底银灰铜版画，源自 Johan Meuris / Stellarium Free Art License 1.3）：单张 `28 KB – 66 KB`，总计约 `894 KB`；统一上传至 `r2:cosmographia-assets/textures/constellations/` 后由 R2 CDN 加速加载（未配置 R2 时静默降级为星座连线，不纳入 Git 仓库）。
 * 若某张法线或云层贴图超过 `2 MB`，适当将 `-quality` 调整至 `80–82`。
 
 ---
@@ -134,6 +145,12 @@ magick raw/saturn_ring_alpha.png \
 rclone copy dist/textures r2:cosmographia-assets/textures \
   --header-upload "Cache-Control: public, max-age=31536000, immutable" \
   --transfers 8 \
+  --progress
+```
+
+```bash
+rclone copy dist/models r2:cosmographia-assets/models \
+  --header-upload "Cache-Control: public, max-age=31536000, immutable" \
   --progress
 ```
 

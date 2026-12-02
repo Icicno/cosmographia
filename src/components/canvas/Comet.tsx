@@ -309,11 +309,11 @@ function createTailParticlesMaterial(
         float r = length(centered);
         if (r > 0.5) discard;
 
-        float radial = smoothstep(0.5, 0.05, r);
-        float lifeFade = smoothstep(0.0, 0.08, vProgress) * pow(1.0 - vProgress, 1.45);
+        float radial = 1.0 - smoothstep(0.05, 0.5, r);
+        float lifeFade = smoothstep(0.0, 0.08, vProgress) * pow(max(1.0 - vProgress, 1e-4), 1.45);
         vec3 color = mix(uHeadColor, uTipColor, vProgress);
         float alpha = radial * lifeFade * uOpacity * uIntensity;
-        gl_FragColor = vec4(color, clamp(alpha, 0.0, 1.0));
+        gl_FragColor = vec4(clamp(color, vec3(0.0), vec3(2.2)), clamp(alpha, 0.0, 1.0));
         ${LOGDEPTHBUF_FRAGMENT_MAIN}
       }
     `,
@@ -339,6 +339,9 @@ export function Comet({ body, celestialId, showOrbit = true }: CometProps) {
   const { tier } = usePerformanceTier();
 
   // Low-frequency store subscriptions (UI interaction & beacon state only)
+  const viewMode = useCosmicStore((state) => state.viewMode);
+  const transitionState = useCosmicStore((state) => state.transitionState);
+  const contentModeEnabled = useCosmicStore((state) => state.contentModeEnabled);
   const selectedBodyId = useCosmicStore((state) => state.selectedBodyId);
   const hoveredBodyId = useCosmicStore((state) => state.hoveredBodyId);
   const hasLaunched = useCosmicStore((state) => state.hasLaunched);
@@ -359,12 +362,13 @@ export function Comet({ body, celestialId, showOrbit = true }: CometProps) {
   const isSelected = cometId !== '' && selectedBodyId === cometId;
   const isHovered = cometId !== '' && hoveredBodyId === cometId;
 
-  // 3-state content beacon calculation consistent with CelestialBody & design spec
+  // 3-state content beacon calculation (uniform 'lit' in pure astronomy mode)
   const { beaconState, itemCount } = useMemo<{
     beaconState: CelestialBeaconState;
     itemCount: number;
   }>(() => {
     if (!cometId) return { beaconState: 'uncharted', itemCount: 0 };
+    if (!contentModeEnabled) return { beaconState: 'lit', itemCount: 0 };
     const matching = indexItems.filter((item) => item.celestial_id === cometId);
     const publicPublished = matching.filter(
       (item) => item.status === 'published' && item.visibility !== 'admin_only'
@@ -377,7 +381,7 @@ export function Comet({ body, celestialId, showOrbit = true }: CometProps) {
       return { beaconState: 'draft_only', itemCount: matching.length };
     }
     return { beaconState: 'uncharted', itemCount: 0 };
-  }, [cometId, indexItems, isAdminAuthenticated]);
+  }, [cometId, contentModeEnabled, indexItems, isAdminAuthenticated]);
 
   const cometGroupRef = useRef<THREE.Group>(null);
   const nucleusRef = useRef<THREE.Mesh>(null);
@@ -480,16 +484,20 @@ export function Comet({ body, celestialId, showOrbit = true }: CometProps) {
       0.85
     );
 
-    // Dual tail for Hale-Bopp: broader golden-white dust tail fanning slightly off the ion tail
-    const dustConeGeometry = isHaleBopp
-      ? createTailConeGeometry(dustTailLength, radius * 1.15, radius * 5.6)
-      : null;
-    const dustConeMaterial = isHaleBopp
-      ? createTailConeMaterial('#FEF3C7', '#F59E0B', 0.48)
-      : null;
-    const dustParticlesMaterial = isHaleBopp
-      ? createTailParticlesMaterial('#FFFBEB', '#FBBF24', dustTailLength, 0.78)
-      : null;
+    // Dual tail (blue ion + warm golden dust tail fanning subtly along -velocity for both comets)
+    const dustScale = isHaleBopp ? 1.0 : 0.72;
+    const dustConeGeometry = createTailConeGeometry(
+      dustTailLength * dustScale,
+      radius * 1.15,
+      radius * (isHaleBopp ? 5.6 : 4.2)
+    );
+    const dustConeMaterial = createTailConeMaterial('#FEF3C7', '#F59E0B', isHaleBopp ? 0.52 : 0.36);
+    const dustParticlesMaterial = createTailParticlesMaterial(
+      '#FFFBEB',
+      '#FBBF24',
+      dustTailLength * dustScale,
+      isHaleBopp ? 0.82 : 0.62
+    );
 
     // 3-state content beacon indicator ring (lit: bright white/cyan, draft_only: amber dashed, uncharted: dim slate)
     const beaconRingGeometry = createCircleRingGeometry(Math.max(radius * 4.5, 0.14), 48);
@@ -572,14 +580,12 @@ export function Comet({ body, celestialId, showOrbit = true }: CometProps) {
       isHaleBopp ? 1.0 : 0.85,
       ionSeed
     );
-    const dustGeometry = isHaleBopp
-      ? createTailParticlesGeometry(
-          Math.floor(tailParticleCount * 0.85),
-          dustTailLength,
-          1.45,
-          0xd057b099
-        )
-      : null;
+    const dustGeometry = createTailParticlesGeometry(
+      Math.floor(tailParticleCount * (isHaleBopp ? 0.85 : 0.62)),
+      dustTailLength * (isHaleBopp ? 1.0 : 0.72),
+      isHaleBopp ? 1.45 : 1.15,
+      isHaleBopp ? 0xd057b099 : 0x5a11e7d5
+    );
 
     return { ionGeometry, dustGeometry };
   }, [tailParticleCount, isHaleBopp, ionTailLength, dustTailLength]);
@@ -611,7 +617,9 @@ export function Comet({ body, celestialId, showOrbit = true }: CometProps) {
       selectedBodyId,
       hoveredBodyId,
       performanceTier,
+      viewMode: currentViewMode,
     } = useCosmicStore.getState();
+    if (currentViewMode !== 'solar') return;
     const clampedDelta = Math.min(delta, 0.1);
 
     // 0. Distance-, launch-, focus-, and performance-tier-aware comet orbit line attenuation
@@ -725,8 +733,8 @@ export function Comet({ body, celestialId, showOrbit = true }: CometProps) {
       ionTailGroupRef.current.scale.set(1, 1, tailScaleZ);
     }
 
-    // 3. Hale-Bopp golden-white dust tail lags slightly behind anti-solar vector along -velocity
-    if (isHaleBopp && dustTailGroupRef.current) {
+    // 3. Secondary golden-white dust tail lags slightly behind anti-solar vector along -velocity
+    if (dustTailGroupRef.current) {
       const [nx, ny, nz] = getBodyPosition(node.id, simulationTime + 2.0);
       _nextCometPos.set(nx, ny, nz);
       _velocityDir.subVectors(_nextCometPos, _cometPos);
@@ -779,11 +787,16 @@ export function Comet({ body, celestialId, showOrbit = true }: CometProps) {
   if (!node) return null;
 
   const handleClick = (event: ThreeEvent<MouseEvent>) => {
+    const state = useCosmicStore.getState();
+    if (state.viewMode !== 'solar') return;
     event.stopPropagation();
+    if (event.delta > 4) return;
+    if (state.drawerTempHidden && state.selectedBodyId === node.id) return;
     selectBody(node.id);
   };
 
   const handlePointerOver = (event: ThreeEvent<PointerEvent>) => {
+    if (useCosmicStore.getState().viewMode !== 'solar') return;
     event.stopPropagation();
     setHoveredBody(node.id);
     if (typeof document !== 'undefined') {
@@ -792,6 +805,7 @@ export function Comet({ body, celestialId, showOrbit = true }: CometProps) {
   };
 
   const handlePointerOut = (event: ThreeEvent<PointerEvent>) => {
+    if (useCosmicStore.getState().viewMode !== 'solar') return;
     event.stopPropagation();
     if (useCosmicStore.getState().hoveredBodyId === node.id) {
       setHoveredBody(null);
@@ -843,9 +857,8 @@ export function Comet({ body, celestialId, showOrbit = true }: CometProps) {
           />
         </group>
 
-        {/* Secondary golden-white dust tail for Hale-Bopp */}
-        {isHaleBopp &&
-          resources.dustConeGeometry &&
+        {/* Secondary warm golden dust tail fanning gently along -velocity */}
+        {resources.dustConeGeometry &&
           resources.dustConeMaterial &&
           resources.dustParticlesMaterial &&
           tailParticles.dustGeometry && (
@@ -880,7 +893,11 @@ export function Comet({ body, celestialId, showOrbit = true }: CometProps) {
         />
 
         {/* Bilingual hover / selection callout strictly outside comet coma via screen-space diagonal offset */}
-        {!isOverlayModalOpen && hasLaunched && (isHovered || isSelected) && (
+        {viewMode === 'solar' &&
+          transitionState === 'idle' &&
+          !isOverlayModalOpen &&
+          hasLaunched &&
+          (isHovered || isSelected) && (
           <Html
             position={[0, 0, 0]}
             zIndexRange={[10, 0]}
@@ -919,7 +936,7 @@ export function Comet({ body, celestialId, showOrbit = true }: CometProps) {
                     <span className="font-mono text-[10px] tracking-[0.18em] text-cyan-200/90 uppercase">
                       {node.nameEn}
                     </span>
-                    {itemCount > 0 && (
+                    {contentModeEnabled && itemCount > 0 && (
                       <span
                         className={
                           beaconState === 'draft_only'
@@ -933,7 +950,9 @@ export function Comet({ body, celestialId, showOrbit = true }: CometProps) {
                   </div>
                   <div className="mt-0.5 flex items-baseline gap-1.5">
                     <span className="text-xs font-medium text-white">{node.nameZh}</span>
-                    <span className="text-[10px] text-slate-300/80">{node.subtitleZh}</span>
+                    {contentModeEnabled ? (
+                      <span className="text-[10px] text-slate-300/80">{node.subtitleZh}</span>
+                    ) : null}
                   </div>
                 </div>
               </div>

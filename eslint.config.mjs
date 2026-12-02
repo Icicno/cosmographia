@@ -9,6 +9,7 @@ const eslintConfig = defineConfig([
     '.next/**',
     'out/**',
     'build/**',
+    'public/draco/**',
     'src/generated/**',
     'next-env.d.ts',
   ]),

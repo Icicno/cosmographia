@@ -33,7 +33,7 @@ export interface AsteroidBeltProps {
 // Mars = 1.524 AU, Jupiter = 5.203 AU -> Main Asteroid Belt spans 2.15 AU – 3.35 AU
 const MAIN_BELT_INNER_RADIUS = auToSceneDistance(2.15);
 const MAIN_BELT_OUTER_RADIUS = auToSceneDistance(3.35);
-const MAIN_BELT_VERTICAL_SPREAD = 1.15;
+const MAIN_BELT_VERTICAL_SPREAD = 0.65;
 
 // Derive belt orbital angular speeds from the exact same heliocentric log compression curve
 // used by planets and comets (Kepler's 3rd law: P_days = a^1.5 * 365.256):
@@ -51,10 +51,10 @@ const KUIPER_BELT_RAD_PER_SEC = (Math.PI * 2) / KUIPER_BELT_GAME_PERIOD_SEC;
 // Neptune = 30.069 AU -> Kuiper Belt spans 34.5 AU – 52.0 AU
 const KUIPER_BELT_INNER_RADIUS = auToSceneDistance(34.5);
 const KUIPER_BELT_OUTER_RADIUS = auToSceneDistance(52.0);
-const KUIPER_BELT_VERTICAL_SPREAD = 3.2;
+const KUIPER_BELT_VERTICAL_SPREAD = 1.85;
 
-const MAIN_ROCK_PALETTE = ['#9C9284', '#857C70', '#B3A28E', '#736C65', '#A8947D'] as const;
-const KUIPER_ICE_PALETTE = ['#94A3B8', '#BAE6FD', '#CBD5E1', '#7DD3FC', '#64748B'] as const;
+const MAIN_ROCK_PALETTE = ['#968D81', '#827A70', '#A3988A', '#706961', '#8E8477'] as const;
+const KUIPER_ICE_PALETTE = ['#8B98A8', '#A6B5C6', '#94A3B8', '#7B8B9E', '#64748B'] as const;
 
 // Pre-allocated scratch objects for deterministic instance initialization (never allocated in useFrame)
 const _dummyMatrix = new THREE.Matrix4();
@@ -208,7 +208,7 @@ function createBeltDustMaterial(opacity: number, pointScale: number): THREE.Shad
         vColor = aColor;
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
         float dist = max(1.0, -mvPosition.z);
-        gl_PointSize = clamp(aSize * (uPointScale / dist), 1.0, 9.0);
+        gl_PointSize = clamp(aSize * (uPointScale / dist), 0.9, 2.8);
         gl_Position = projectionMatrix * mvPosition;
         ${LOGDEPTHBUF_VERTEX_MAIN}
       }
@@ -222,7 +222,7 @@ function createBeltDustMaterial(opacity: number, pointScale: number): THREE.Shad
         vec2 centered = gl_PointCoord - vec2(0.5);
         float r = length(centered);
         if (r > 0.5) discard;
-        float alpha = smoothstep(0.5, 0.08, r) * uOpacity;
+        float alpha = (1.0 - smoothstep(0.08, 0.5, r)) * uOpacity;
         gl_FragColor = vec4(vColor, alpha);
         ${LOGDEPTHBUF_FRAGMENT_MAIN}
       }
@@ -302,8 +302,8 @@ export function AsteroidBelt({
       flatShading: true,
     });
 
-    const mainDustMaterial = createBeltDustMaterial(0.52, 220);
-    const kuiperDustMaterial = createBeltDustMaterial(0.45, 280);
+    const mainDustMaterial = createBeltDustMaterial(0.36, 150);
+    const kuiperDustMaterial = createBeltDustMaterial(0.28, 185);
 
     return {
       mainRockGeometry,
@@ -415,8 +415,9 @@ export function AsteroidBelt({
 
   // Gentle orbital drift in useFrame (zero allocations, respects prefers-reduced-motion & time pause)
   useFrame((_state, delta) => {
-    const { isTimePaused, timeScale, reducedMotion } = useCosmicStore.getState();
-    if (reducedMotion || isTimePaused) return;
+    const { viewMode, isTimePaused, timeScale, reducedMotion } =
+      useCosmicStore.getState();
+    if (viewMode !== 'solar' || reducedMotion || isTimePaused) return;
 
     const clampedDelta = Math.min(delta, 0.1);
     // Scale proportionally to default timeScale (12 simDays/s) using the shared heliocentric curve

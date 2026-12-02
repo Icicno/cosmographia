@@ -46,6 +46,8 @@ export interface CosmicState {
   deepSpaceCursor: DeepSpaceCursor;
 
   // --- Modals & Commander Console Slice ---
+  /** Whether personal content / archive display mode (`v v`) is active. Defaults to pure astronomy mode (`false`). */
+  contentModeEnabled: boolean;
   starMapOpen: boolean;
   creditsOpen: boolean;
   adminAuthModalOpen: boolean;
@@ -89,6 +91,8 @@ export interface CosmicState {
   toggleDeepSpaceLayer: (layer: keyof DeepSpaceLayers) => void;
   setDeepSpaceCursor: (cursor: Partial<DeepSpaceCursor>) => void;
 
+  setContentModeEnabled: (enabled: boolean) => void;
+  toggleContentMode: () => void;
   setStarMapOpen: (open: boolean) => void;
   setCreditsOpen: (open: boolean) => void;
   setAdminAuthModalOpen: (open: boolean) => void;
@@ -140,6 +144,7 @@ export const useCosmicStore = create<CosmicState>((set, get) => ({
   },
 
   // Initial modals & admin state
+  contentModeEnabled: false,
   starMapOpen: false,
   creditsOpen: false,
   adminAuthModalOpen: false,
@@ -297,6 +302,19 @@ export const useCosmicStore = create<CosmicState>((set, get) => ({
       },
     })),
 
+  setContentModeEnabled: (contentModeEnabled) =>
+    set((state) => ({
+      contentModeEnabled,
+      activePostSlug: contentModeEnabled ? state.activePostSlug : null,
+    })),
+  toggleContentMode: () =>
+    set((state) => {
+      const next = !state.contentModeEnabled;
+      return {
+        contentModeEnabled: next,
+        activePostSlug: next ? state.activePostSlug : null,
+      };
+    }),
   setStarMapOpen: (starMapOpen) => set({ starMapOpen }),
   setCreditsOpen: (creditsOpen) => set({ creditsOpen }),
   setAdminAuthModalOpen: (adminAuthModalOpen) => set({ adminAuthModalOpen }),

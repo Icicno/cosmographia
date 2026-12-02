@@ -41,3 +41,10 @@ Thumbs.db
 
 # docs
 docs/old_plans(out_of_use)
+docs/references
+
+# 原始素材与转码产物，统一走 Cloudflare R2 分发，不纳入版本控制
+raw/
+dist/textures/
+dist/textures/constellations/
+dist/models/

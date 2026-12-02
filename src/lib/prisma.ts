@@ -44,7 +44,15 @@ export function getPrisma(): PrismaClient {
   }
 
   const connectionString = normalizePgConnectionString(rawConnectionString);
-  const pool = new Pool({ connectionString });
+  const pool = new Pool({
+    connectionString,
+    // Keep remote pooled connections warm across browsing pauses to avoid repeated cross-region TLS handshakes
+    max: 8,
+    idleTimeoutMillis: 120_000,
+    connectionTimeoutMillis: 10_000,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10_000,
+  });
   const adapter = new PrismaPg(pool);
   const client = new PrismaClient({ adapter });
 

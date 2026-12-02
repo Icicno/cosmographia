@@ -6,11 +6,8 @@ import {
   getCelestialsByView,
 } from '@/data/celestialCatalog';
 import { getPrisma } from '@/lib/prisma';
-import {
-  sanitizeContentForPublic,
-  serializeContent,
-} from '@/lib/validation';
-import type { ContentType, CosmicContent } from '@/types/cosmic';
+import { serializeIndexItem } from '@/lib/validation';
+import type { ContentType, CosmicIndexItem } from '@/types/cosmic';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,7 +28,7 @@ export const metadata: Metadata = {
 const CONTENT_TYPE_LABELS: Record<ContentType, string> = {
   article: '知识库',
   external: '精选外链',
-  repo: '仓库 / Prompts',
+  repo: '仓库',
   tool: '常用工具',
 };
 
@@ -72,9 +69,30 @@ function formatDate(iso: string): string {
 }
 
 interface ArchiveLoadResult {
-  items: CosmicContent[];
+  items: CosmicIndexItem[];
   dbUnavailable: boolean;
 }
+
+const ARCHIVE_LIST_SELECT = {
+  id: true,
+  slug: true,
+  celestial_id: true,
+  type: true,
+  subtype: true,
+  status: true,
+  visibility: true,
+  language: true,
+  title: true,
+  summary: true,
+  tags: true,
+  pinned: true,
+  sort_order: true,
+  source_url: true,
+  source_name: true,
+  favicon_url: true,
+  fetched_at: true,
+  updated_at: true,
+} as const;
 
 async function loadPublicArchiveItems(): Promise<ArchiveLoadResult> {
   if (!process.env.DATABASE_URL?.trim()) {
@@ -91,6 +109,8 @@ async function loadPublicArchiveItems(): Promise<ArchiveLoadResult> {
           not: 'admin_only',
         },
       },
+      // Exclude heavy Markdown body columns (`content_zh` / `content_en`) on the archive listing route
+      select: ARCHIVE_LIST_SELECT,
       orderBy: [
         { pinned: 'desc' },
         { sort_order: 'asc' },
@@ -98,16 +118,8 @@ async function loadPublicArchiveItems(): Promise<ArchiveLoadResult> {
       ],
     });
 
-    const sanitized: CosmicContent[] = [];
-    for (const row of rows) {
-      const serialized = serializeContent(row);
-      const safe = sanitizeContentForPublic(serialized);
-      if (safe !== null) {
-        sanitized.push(safe);
-      }
-    }
-
-    return { items: sanitized, dbUnavailable: false };
+    const items = rows.map(serializeIndexItem);
+    return { items, dbUnavailable: false };
   } catch {
     return { items: [], dbUnavailable: true };
   }
