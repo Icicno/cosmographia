@@ -94,6 +94,7 @@ cosmographia/
 │   │   │   ├── page.tsx                  # 2D 星空目录（零 Three.js 依赖，无管理员入口）
 │   │   │   └── [slug]/page.tsx           # 独立 SSR 分享文章页（含 OG Meta + 3D 定位跳转）
 │   │   ├── sitemap.ts                    # [Worker 2E] 动态 SEO Sitemap
+│   │   ├── robots.ts                     # [Worker 4A] 爬虫规则（屏蔽 /api/ 并声明 Sitemap）
 │   │   ├── layout.tsx                    # [Phase 0 锁定] 根布局、Cosmographia Metadata 与可选 CF Analytics
 │   │   ├── globals.css                   # [Phase 0 锁定] 深空暗色与毛玻璃工具类
 │   │   └── page.tsx                      # [Phase 0 集成壳 -> Gate Agent 逐波接线 -> Worker 4B 精修深链]
@@ -112,7 +113,8 @@ cosmographia/
 │       ├── drawer/                       # [Worker 2B]
 │       ├── starmap/                      # [Worker 2C]
 │       └── admin/                        # [Worker 2D]
-├── Dockerfile / docker-compose.pg.yml / docker-compose.supabase.yml / Caddyfile / vercel.json / .github/workflows/deploy.yml  # [Worker 4A]
+├── deploy/nginx/cosmographia.conf / deploy/nginx/security_headers.conf  # [Worker 4A] 宿主机 Nginx 反代与安全头模板（Certbot/acme.sh 自动续签）
+├── Dockerfile / docker-compose.pg.yml / docker-compose.supabase.yml / vercel.json / .github/workflows/deploy.yml  # [Worker 4A]
 ```
 
 ---
@@ -167,10 +169,10 @@ cosmographia/
 
 ### Phase 4（Swarm Wave 4）：深链联动、性能兜底、安全头与双轨部署生产化（3 个 Worker）
 
-* **Worker 4A（双轨生产部署、安全响应头与可观测性）**：`Dockerfile`、`docker-compose.pg.yml`、`docker-compose.supabase.yml`、`Caddyfile`（含 HSTS/X-Frame-Options/CSP 等全套安全响应头）、`vercel.json`（含同等安全头）、`.github/workflows/deploy.yml`（不可变 SHA 镜像标签）、`scripts/backup-pg.sh`、`scripts/supabase-keepalive.sh`、`.env.example`（含 `NEXT_PUBLIC_CF_ANALYTICS_TOKEN`）、`docs/r2-cors.json`。
-* **Worker 4B（全局快捷键 `c c` / `v v` 与 URL 深链同步）**：`src/hooks/useGlobalShortcuts.ts`、`src/app/page.tsx`（完善 `/?body=...&post=...` 双向同步与直达定位；非输入态 600ms 内连按 `c c` 呼出管理员登录/控制台、连按 `v v` 切换内容展示模式 `toggleContentMode`）。
-* **Worker 4C（性能分级、WebGL2 预检与显存审计）**：`src/hooks/usePerformanceTier.ts`、全项目 Three.js `.dispose()` 内存泄漏审计与桌面端无 WebGL2 温和降级提示横幅。
-* **Wave 4 终极门禁**：跑通全部自动化门禁、配置文件静态一致性校验、`curl` 全链路冒烟、Playwright MCP 桌面/移动双视口巡检及 **8 项人工三视图视觉巡检清单**（本地不装 Docker，跳过本地 `docker build`，核心功能完成后统一部署至 VPS 验证 Docker 构建与运行）；打标 `wave-4-pass`。
+* **Worker 4A（双轨生产部署、安全响应头、SEO 爬虫规则与可观测性）**：`Dockerfile`（适配 Prisma 7 + Next 16 standalone + 显式拷贝 `public/` 含 `public/draco/` 与 `.next/static/`）、`docker-compose.pg.yml`（仅 `cosmographia-web` 绑定 `127.0.0.1:3000:3000` + `cosmographia-db`，不含 Nginx 容器）、`docker-compose.supabase.yml`（仅 `cosmographia-web` 绑定 `127.0.0.1:3000:3000`）、宿主机 Nginx 模板 `deploy/nginx/cosmographia.conf` + `deploy/nginx/security_headers.conf`（适配宿主机 `certbot`/`acme.sh` 自动续签、完整反代头/防伪造 IP 限流绕过/`client_max_body_size 10m`/gzip 含 wasm）与 `vercel.json`（均含一致的 HSTS/X-Frame-Options/X-Content-Type-Options/Referrer-Policy 及放行 R2/`blob:`/`data:`/`'wasm-unsafe-eval'`/Cloudflare Web Analytics 的 CSP）、`.github/workflows/deploy.yml`（不可变 SHA 镜像标签）、`scripts/backup-pg.sh`、`scripts/supabase-keepalive.sh`、`.env.example`、`docs/r2-cors.json`、`src/app/robots.ts`。
+* **Worker 4B（全局快捷键 `c c` / `v v`、模式切换微提示与 URL 深链双向同步）**：`src/hooks/useGlobalShortcuts.ts`、`src/app/page.tsx`（非输入态 600ms 内连按 `c c` 呼出管理员登录/控制台、连按 `v v` 切换内容展示模式 `toggleContentMode` 并弹出极简 1.8s 状态浮层，支持 `Enter`/`Space`/`M`/`Cmd+K`；严格尊重 `event.defaultPrevented` 且后台打开时绝不越权处理 `Esc`；完善 `/?body=<id>&post=<slug>` 跨视图深链——自动跳过开屏、切至目标天体 `viewMode`、含 `post` 时自动开启 `contentModeEnabled`，并以 `history.replaceState` 双向同步且保留 `force3d=1` 参数）。
+* **Worker 4C（单例性能分级与 Three.js 显存 `.dispose()` 审计修复）**：`src/hooks/usePerformanceTier.ts`（重构为模块级单例探测避免 10 组件重复注册 `matchMedia`/探测，补齐 GPU 特征与运行期帧率降档保护）+ 审计并修复 `src/components/canvas/*.tsx` 中遗漏的几何体/材质/纹理 `.dispose()` 内存泄漏（不动 `SceneRouter.tsx` 与 `PostEffects.tsx` 的 `multisampling={0}` 红线；复核本地 `/draco/` 路径与无 WebGL2 降级页）。
+* **Wave 4 终极门禁**：跑通全部自动化门禁、配置/脚本静态一致性校验（含 `bash -n` 与 CSP 核验）、`curl` 全链路冒烟、Playwright MCP 快捷键/深链/双视口巡检及 **8 项人工三视图视觉巡检清单**（本地不装 Docker，跳过本地 `docker build`，核心功能完成后统一部署至 VPS 验证 Docker 构建与运行）；打标 `wave-4-pass`。
 
 ---
 
@@ -312,19 +314,47 @@ cosmographia/
 /swarm 请严格遵循 @AGENTS.md、@docs/cosmic_website_design_spec.md 并发执行 Phase 4（双轨生产部署、安全头、快捷键深链与性能兜底）。
 【严格约束】：
 - 严禁修改 next.config.mjs（保留 output: 'standalone' 与 turbopackPluginRuntimeStrategy: 'workerThreads'）及 Phase 0 锁定契约。
-- 遵循 eslint-plugin-react-hooks v7（page.tsx 保留 useSyncExternalStore 的 WebGL2 预检模式，避免在 useEffect 体内同步 setState）。
+- 遵循 eslint-plugin-react-hooks v7（page.tsx 保留 useSyncExternalStore 的 WebGL2 预检模式，禁止在 useEffect 体内同步 setState，禁止渲染回调内修改外部变量）。
+- 严格遵守既有交互红线：内容编辑页非纯享态按 Esc 严禁退出后台，纯享态按 Esc 优先退出纯享模式；PostEffects.tsx 必须保持 multisampling={0}。
 
-- Worker 4A（双轨生产部署、安全响应头与可观测性）：
-  专属文件：Dockerfile、docker-compose.pg.yml、docker-compose.supabase.yml、Caddyfile、vercel.json、.github/workflows/deploy.yml、scripts/backup-pg.sh、scripts/supabase-keepalive.sh、.env.example、docs/r2-cors.json
-  任务：落地设计文档 §7 全部配置：1) 适配 Prisma 7（含 prisma.config.ts + src/generated/prisma 生成）与 Next 16 standalone 的多阶段 Dockerfile（启动执行 migrate deploy）；2) 方案 B（cosmographia-caddy/web/db，PG 16 healthcheck + backup-pg.sh）；3) 方案 C（美西 VPS + Supabase 美西区 + supabase-keepalive.sh 探测 /api/health）；4) 方案 A（vercel.json）；5) Caddyfile 与 vercel.json 强制配置 HSTS、X-Frame-Options、X-Content-Type-Options、Referrer-Policy 及放行 R2/blob:/data: 的 CSP；6) CI/CD 使用不可变 commit SHA 镜像标签推送 GHCR；7) 核对现有 .env.example（保留 Phase 0 已配置的 uselibpqcompat=true&sslmode=require 与注释，仅按需补漏）及 docs/r2-cors.json。本机不安装 Docker，仅产齐并静态校验上述配置，容器构建（docker build）与编排验证留待上 VPS 执行。
+- Worker 4A（双轨生产部署、安全响应头、SEO 爬虫规则与可观测性）：使用 Gemini 4 Neon(High)
+  专属文件：Dockerfile、docker-compose.pg.yml、docker-compose.supabase.yml、deploy/nginx/cosmographia.conf、deploy/nginx/security_headers.conf、vercel.json、.github/workflows/deploy.yml、scripts/backup-pg.sh、scripts/supabase-keepalive.sh、.env.example、docs/r2-cors.json、src/app/robots.ts
+  任务：落地设计文档 §7 全部配置并补齐爬虫规则（宿主机已有 Nginx + certbot/acme.sh 自动续签，不启容器化 Nginx）：
+  1) 多阶段 Dockerfile：适配 Prisma 7（含 prisma.config.ts + src/generated/prisma 生成，启动脚本执行 npx prisma migrate deploy）与 Next 16 standalone（必须显式 COPY public/ 含 public/draco/ 与 .next/static/ 至 standalone 运行目录）；
+  2) 方案 B（docker-compose.pg.yml：仅包含 cosmographia-web 与 cosmographia-db，web 仅绑定 127.0.0.1:3000:3000 由宿主机 Nginx 反代，PG 16 healthcheck + scripts/backup-pg.sh）；
+  3) 方案 C（docker-compose.supabase.yml：仅包含 cosmographia-web 绑定 127.0.0.1:3000:3000 + Supabase 美西区 + scripts/supabase-keepalive.sh 探测 /api/health）；
+  4) 方案 A（vercel.json）；
+  5) 宿主机 Nginx 模板（deploy/nginx/cosmographia.conf + deploy/nginx/security_headers.conf）与 vercel.json 强制配置一致的安全头：HSTS、X-Frame-Options、X-Content-Type-Options、Referrer-Policy 及完整 CSP（必须放行 R2 自定义域/blob:/data:、本地 Draco 解码所需的 'wasm-unsafe-eval'、以及 layout.tsx 已接入的 Cloudflare Web Analytics 域 https://static.cloudflareinsights.com 与 https://cloudflareinsights.com）；Nginx 配置还必须满足：
+     - security_headers.conf 中每条 add_header 均带 always，且所有自定义 add_header 的 location 均重新 include 防止继承丢失；
+     - 80 端口保留 /.well-known/acme-challenge/ 供宿主机 certbot/acme.sh 自动续签，其余 301 跳 HTTPS；443 启用 http2 on 与 server_tokens off，并注释标明 Let's Encrypt / acme.sh 证书路径与续签后 nginx -s reload；
+     - 反代 http://127.0.0.1:3000 显式透传 proxy_http_version 1.1、Host $host、X-Forwarded-Host $host、X-Forwarded-Proto $scheme（保障 CSRF 校验、Secure Cookie 与移动端 307 跳转）；
+     - 强制覆写 X-Forwarded-For $remote_addr、X-Real-IP $remote_addr 并清空 CF-Connecting-IP ""（防止直连公网时伪造请求头绕过 getClientIp() 登录限流）；
+     - 设置 client_max_body_size 10m（兼容 5 MB 图片上传及 multipart 开销）、proxy_read_timeout 60s（兼容 /api/scrape 降级超时）、gzip on（含 application/wasm、application/javascript、application/json），禁止对 / 开启忽略 User-Agent 的 proxy_cache，并附带可选 /r2-proxy/（含 proxy_ssl_server_name on）注释块；
+  6) .github/workflows/deploy.yml 使用不可变 commit SHA 镜像标签推送 GHCR；
+  7) 核对现有 .env.example（严格保留 Phase 0 已配置的 uselibpqcompat=true&sslmode=require 与注释，仅按需补漏）及 docs/r2-cors.json；
+  8) 新增 src/app/robots.ts（禁止抓取 /api/，允许抓取 / 与 /archive，声明 sitemap.xml）。
+  本机不安装 Docker，仅产齐并静态校验上述配置（含 bash -n 校验脚本语法），容器构建（docker build）、nginx -t 与编排验证留待上 VPS 执行。
 
-- Worker 4B（全局快捷键 c c / v v 与 URL 深链同步）：请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
+- Worker 4B（全局快捷键 c c / v v、模式切换微提示与 URL 深链双向同步）：使用 Gemini 4 Neon(High)，请严格遵循 @.agents/skills/cosmographia-ui-system/SKILL.md
   专属文件：src/hooks/useGlobalShortcuts.ts、src/app/page.tsx
-  任务：实现全局快捷键调度：支持任意非输入态 600ms 内连按 c c 呼出管理员登录/工作台、600ms 内连按 v v 调用 useCosmicStore.toggleContentMode() 切换纯天文探索模式与内容展示模式，支持 Enter、Space、M、Cmd/Ctrl+K、Esc，严格屏蔽 input/textarea/select/contentEditable 焦点误触发；在 page.tsx（保留既有 useSyncExternalStore WebGL2 预检逻辑）完善 /?body=mars&post=slug 深链解析与状态双向同步（当深链携带 post 参数时自动开启 contentModeEnabled）。
+  任务：
+  1) 实现全局快捷键调度 src/hooks/useGlobalShortcuts.ts（严格屏蔽 INPUT/TEXTAREA/SELECT/contentEditable 焦点误触发）：
+     - 任意非输入态 600ms 内连按 c c：已登录直接打开 CommanderConsole，未登录呼出 AdminAuthModal（已在控制台/登录弹窗内时不重复触发）；
+     - 任意非输入态 600ms 内连按 v v：调用 useCosmicStore.toggleContentMode() 切换纯净天文模式与内容展示模式，并在 page.tsx 顶部居中呈现 1.8s 自动淡出的极简深空毛玻璃状态微提示（如「内容展示模式已开启 / 纯净天文模式」）；
+     - Space：仅在已升空且无任何弹窗/后台打开时切换太阳系公转暂停/恢复；
+     - M 与 Cmd/Ctrl+K：后台未打开时开关星图弹窗（Cmd/Ctrl+K 自动聚焦检索框）；
+     - Enter：仅在开屏态触发升空（避免与 EarthSpawnOverlay 重复执行）；
+     - Esc 边界铁律：严格尊重 event.defaultPrevented，且当 adminConsoleOpen === true 时全局监听器绝对不得关闭后台（交由 CommanderConsole / ContentEditor 现有分级 Esc 逻辑接管，保留「非纯享编辑态按 Esc 不退出后台」与「纯享态先退出纯享」）；
+  2) 在 src/app/page.tsx（保留既有 useSyncExternalStore WebGL2 预检与降级逻辑）挂载 useGlobalShortcuts() 并完善 /?body=<id>&post=<slug> URL 深链双向同步：
+     - 首次挂载解析查询参数：若含合法 body（经 getCelestialById 校验）或 post，自动跳过地球开屏动画、按目标天体的 viewMode 自动切至对应视图（solar/milky_way/deep_space）并聚焦/打开右侧抽屉；仅当深链携带 post 参数时自动将 contentModeEnabled 置为 true；
+     - 状态变化反向同步 URL 时必须使用 window.history.replaceState（避免 router.push 引发重渲染循环），并完整保留 force3d=1 等无关查询参数不误删。
 
-- Worker 4C（性能分级、WebGL2 预检与显存审计）：请严格遵循 @.agents/skills/r3f-cosmic-engine/SKILL.md
-  专属文件：src/hooks/usePerformanceTier.ts
-  任务：在向后兼容 Phase 0 返回字段（tier/particleBudget/enablePostProcessing/dpr/reducedMotion）与 getParticleBudget 签名的前提下，实现显卡/视口性能自动分级 Hook（high/medium/low）并联动 detectWebGL2Support() 完成桌面端无 WebGL2 温和降级提示；全面排查 Three.js 几何体/材质/纹理 .dispose() 防内存泄漏，确保所有 Draco 解码器指向本地自托管路径而非境外 CDN。
+- Worker 4C（单例性能分级与 Three.js 显存 .dispose() 审计修复）：使用 Gemini 4 Neon(High)，请严格遵循 @.agents/skills/r3f-cosmic-engine/SKILL.md
+  专属文件：src/hooks/usePerformanceTier.ts、src/components/canvas/*.tsx（仅限修复确认遗漏的 .dispose() 显存泄漏；严禁修改 SceneRouter.tsx 与 PostEffects.tsx 的 multisampling={0}，严禁改变视觉效果）
+  任务：
+  1) 在 100% 向后兼容现有返回字段（tier/particleBudget/enablePostProcessing/dpr/reducedMotion）与 getParticleBudget 签名的前提下，将 src/hooks/usePerformanceTier.ts 重构为模块级单例探测（当前有 10 个组件同时调用该 Hook，需消除重复注册 matchMedia 与重复硬件探测），增强 GPU WebGL2 renderer 特征分级（识别低端集显/软渲染/高分辨率小内存设备）与运行期低帧率温和降档防抖保护；
+  2) 逐一审计 src/components/canvas/*.tsx（含 SolarSystem、CelestialBody、AsteroidBelt、Comet、PlanetaryMoons、MilkyWayScene、DeepSkyWonders、DeepSpaceSphere、DeepStarfieldBackdrop、TransitionWarp）中通过 useMemo/new 创建的 BufferGeometry、Material、Texture、ShaderMaterial，补齐卸载时的 .dispose() 清理防止切换视图或重挂载显存泄漏；
+  3) 复核确认所有 Draco 解码器均指向本地自托管 /draco/（无境外 CDN 引用）及桌面端无 WebGL2 降级提示页运行完好，在汇报中列出完整显存审计结果表。
 
 完成后交由 Gate Agent 执行终极门禁与视觉巡检。
 ```
@@ -336,6 +366,6 @@ cosmographia/
 1. 核查 git status 与 git diff，确认无越权修改 Phase 0 契约文件（含 package.json、next.config.mjs、prisma.config.ts、prisma/schema.prisma 及核心数学/状态契约）；
 2. 将本波次新产出的组件/视图按设计文档接线至 src/app/page.tsx 或 src/components/canvas/SceneRouter.tsx（Wave 1 需用 SceneCanvas 替换 Phase 0 的 DynamicPhase0CanvasHost 并清理 Phase0CanvasHost 与占位球；Wave 3 需替换其余视图占位球并接入 TransitionWarp）；
 3. 依次运行 npx prisma generate、npx vitest run、npm run lint、npx tsc --noEmit、npm run build，逐一修复所有报错；
-4. 全程基于本地服务（http://localhost:3000）+ Supabase PostgreSQL 执行本波次对应的 curl 接口/安全/移动 UA 冒烟测试，并调用已挂载的 Playwright MCP 实地巡检页面渲染与控制台 0 Console Error / 0 Page Error / 0 WebGL-GLSL Error（忽略 R3F v9.8.2 与 Three.js 0.187 内部无害的 THREE.Clock 弃用提示；Wave 4 本地跳过 docker build，仅静态核验 Dockerfile/compose/Caddyfile/安全头与 .env.example 一致性，容器构建与运行统一留待 VPS 验证）；
+4. 全程基于本地服务（http://localhost:3000）+ Supabase PostgreSQL 执行本波次对应的 curl 接口/安全/移动 UA 冒烟测试，并调用已挂载的 Playwright MCP 实地巡检页面渲染与控制台 0 Console Error / 0 Page Error / 0 WebGL-GLSL Error（忽略 R3F v9.8.2 与 Three.js 0.187 内部无害的 THREE.Clock 弃用提示；Wave 4 本地跳过 docker build，静态核验 Dockerfile/compose（web 仅绑定 127.0.0.1:3000、无容器化 Nginx）/deploy/nginx/cosmographia.conf & security_headers.conf（含 add_header ... always、Host/X-Forwarded-Proto/X-Forwarded-Host、防伪造 X-Forwarded-For=$remote_addr 与清空 CF-Connecting-IP、client_max_body_size >= 6m、ACME 路径与 wasm gzip）/vercel.json/CSP 含 wasm-unsafe-eval 与 cloudflareinsights、执行 bash -n 校验脚本并检查 robots.txt，同时用 Playwright 实测 v v / c c / Space / M / Cmd+K 快捷键、输入框屏蔽、编辑页非纯享态 Esc 防误退及 /?body=...&post=...&force3d=1 跨视图深链，容器构建、nginx -t 与运行统一留待 VPS 验证）；
 5. 输出标准门禁验收报告（Wave 3/4 附带 8 项人工三视图视觉巡检清单）；如遇本机安全策略拦截远程 DB 迁移或 git tag 推送，列出准确命令交由用户手动执行，最后给出 git tag -a wave-X-pass 命令。
 ```

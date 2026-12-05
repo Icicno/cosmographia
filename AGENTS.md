@@ -62,7 +62,7 @@
 * **杜绝草稿与私密泄露**：`GET /api/index` 仅返回 `status='published'` 且 `visibility != 'admin_only'`；管理员全量索引独立走 `GET /api/admin/index`（强制鉴权 + `Cache-Control: private, no-store`）。匿名请求 `GET /api/contents` 时必须剥离 `public_summary` 的全文。
 * **强制 CSRF 与输入校验**：所有写接口（`/api/contents`、`/api/scrape`、以及启用后的 `/api/upload`）一律强制校验 JWT 与 `Origin` 头并使用 `zod` 校验请求体。
 * **SSRF 与上传魔数防护**：`/api/scrape` 降级直连前限制 `http/https`、DNS 拦截私有/回环/保留 IP 段、重定向 $\le 3$、响应 $\le 5\text{ MB}$、超时 $\le 10\text{ s}$；`/api/upload` 必须校验文件头二进制 **Magic Bytes** 仅放行 PNG/JPEG/WebP/GIF（**严禁 SVG**）。
-* **XSS、防盗链与安全头**：禁止 `rehype-raw`；外部正文图片加 `referrerPolicy="no-referrer"`；`Caddyfile` 与 `vercel.json` 必须配置 HSTS、X-Frame-Options、X-Content-Type-Options、Referrer-Policy 及放行 R2/`blob:`/`data:` 的 CSP。
+* **XSS、防盗链与安全头**：禁止 `rehype-raw`；外部正文图片加 `referrerPolicy="no-referrer"`；宿主机 Nginx 配置（`deploy/nginx/cosmographia.conf` + `deploy/nginx/security_headers.conf`，`add_header ... always`）与 `vercel.json` 必须配置一致的 HSTS、X-Frame-Options、X-Content-Type-Options、Referrer-Policy 及放行 R2/`blob:`/`data:`/`'wasm-unsafe-eval'`/Cloudflare Web Analytics 的 CSP；Nginx 反代必须显式透传 `Host`/`X-Forwarded-Host`/`X-Forwarded-Proto`，直面公网时覆写 `X-Forwarded-For $remote_addr`、`X-Real-IP $remote_addr` 并清空 `CF-Connecting-IP ""` 防止绕过登录限流，且配置 `client_max_body_size 10m`。
 * **语种判定**：自动识别语种前先剔除 Markdown 代码块与 URL 再统计中文占比（$< 10\%$ 判为 `en`），并允许后台手动修正。
 
 ### 4.3 视觉与交互红线

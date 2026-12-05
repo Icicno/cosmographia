@@ -1,0 +1,132 @@
+name: Build and Publish Cosmographia Image
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-push:
+    name: Build & Push Immutable GHCR Image
+    runs-on: ubuntu-latest
+    outputs:
+      image_ref: ${{ steps.image.outputs.immutable_ref }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve immutable image metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository }}
+          tags: |
+            type=raw,value=${{ github.sha }}
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Compute immutable SHA image reference
+        id: image
+        run: |
+          LOWER_REPO="$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          IMMUTABLE_REF="${REGISTRY}/${LOWER_REPO}:${GITHUB_SHA}"
+          echo "immutable_ref=${IMMUTABLE_REF}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            NEXT_PUBLIC_SITE_URL=${{ vars.NEXT_PUBLIC_SITE_URL }}
+            NEXT_PUBLIC_R2_BASE_URL=${{ vars.NEXT_PUBLIC_R2_BASE_URL }}
+            NEXT_PUBLIC_ASSETS_PROXY_URL=${{ vars.NEXT_PUBLIC_ASSETS_PROXY_URL }}
+            NEXT_PUBLIC_CF_ANALYTICS_TOKEN=${{ vars.NEXT_PUBLIC_CF_ANALYTICS_TOKEN }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Publish deployment summary
+        run: |
+          {
+            echo "### Cosmographia Immutable Image Published"
+            echo ""
+            echo "- **Immutable deployment reference**: \`${{ steps.image.outputs.immutable_ref }}\`"
+            echo "- **Plan B (Local PG 16)**:"
+            echo "  \`\`\`bash"
+            echo "  COSMOGRAPHIA_IMAGE=${{ steps.image.outputs.immutable_ref }} docker compose -f docker-compose.pg.yml pull web"
+            echo "  COSMOGRAPHIA_IMAGE=${{ steps.image.outputs.immutable_ref }} docker compose -f docker-compose.pg.yml up -d"
+            echo "  \`\`\`"
+            echo "- **Plan C (Supabase US-West)**:"
+            echo "  \`\`\`bash"
+            echo "  COSMOGRAPHIA_IMAGE=${{ steps.image.outputs.immutable_ref }} docker compose -f docker-compose.supabase.yml pull web"
+            echo "  COSMOGRAPHIA_IMAGE=${{ steps.image.outputs.immutable_ref }} docker compose -f docker-compose.supabase.yml up -d"
+            echo "  \`\`\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ----------------------------------------------------------------------------
+  # Optional automated VPS rollout over SSH (disabled until `vars.VPS_DEPLOY_ENABLED == 'true'`).
+  # Always deploys the immutable commit SHA image — never `:latest` — for instant rollback.
+  # Required repository variables/secrets when enabled:
+  #   vars.VPS_DEPLOY_ENABLED  = "true"
+  #   vars.VPS_DEPLOY_DIR      = "/opt/cosmographia"
+  #   vars.VPS_COMPOSE_FILE    = "docker-compose.pg.yml" (or "docker-compose.supabase.yml")
+  #   secrets.VPS_HOST         = "<vps-ip-or-hostname>"
+  #   secrets.VPS_USER         = "<ssh-user>"
+  #   secrets.VPS_SSH_KEY      = "<private-key>"
+  #   secrets.VPS_PORT         = "22" (optional)
+  # ----------------------------------------------------------------------------
+  deploy-vps:
+    name: Roll Out Immutable Image to VPS
+    needs: build-and-push
+    if: ${{ vars.VPS_DEPLOY_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy immutable SHA image via SSH
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          IMAGE_REF: ${{ needs.build-and-push.outputs.image_ref }}
+          DEPLOY_DIR: ${{ vars.VPS_DEPLOY_DIR || '/opt/cosmographia' }}
+          COMPOSE_FILE: ${{ vars.VPS_COMPOSE_FILE || 'docker-compose.pg.yml' }}
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          envs: IMAGE_REF,DEPLOY_DIR,COMPOSE_FILE
+          script_stop: true
+          script: |
+            set -euo pipefail
+            cd "${DEPLOY_DIR}"
+            echo "Deploying immutable image: ${IMAGE_REF}"
+            COSMOGRAPHIA_IMAGE="${IMAGE_REF}" docker compose -f "${COMPOSE_FILE}" pull web
+            COSMOGRAPHIA_IMAGE="${IMAGE_REF}" docker compose -f "${COMPOSE_FILE}" up -d --remove-orphans
+            sleep 5
+            curl --fail --silent --show-error --max-time 15 http://127.0.0.1:3000/api/health
+            echo ""

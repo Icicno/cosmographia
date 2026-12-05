@@ -70,7 +70,7 @@ npm run build
   * 移动 UA 分流验证：`curl -I -A "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)" http://localhost:3000/` 必须返回 `307` 且 `Location` 指向 `/archive`；带 `/?force3d=1` 时放行返回 `200`。
   * 验证匿名态访问 `GET /api/contents` 时 `public_summary` 条目不含正文原文。
 * **Wave 3**：验证 `/api/index` 与三视图资源路径在无 R2 环境变量时返回安全程序化降级。
-* **Wave 4**：验证 `docker build` 成功；校验 `Caddyfile` 与 `vercel.json` 均含完整安全响应头（HSTS/CSP/X-Frame-Options）；校验 `.env.example` 与所有 compose/脚本变量名一致。
+* **Wave 4**：静态核验 `Dockerfile`、`docker-compose.pg.yml` / `docker-compose.supabase.yml`（`cosmographia-web` 仅绑定 `127.0.0.1:3000:3000`，不含容器化 Nginx）；校验宿主机 Nginx 配置（`deploy/nginx/cosmographia.conf` + `deploy/nginx/security_headers.conf`）与 `vercel.json` 均含完整安全响应头（HSTS/CSP 含 `wasm-unsafe-eval` 与 `cloudflareinsights`/X-Frame-Options/X-Content-Type-Options/Referrer-Policy，且 Nginx 均带 `always`）、反代透传头（`Host`/`X-Forwarded-Host`/`X-Forwarded-Proto`）、防伪造 IP 覆写（`X-Forwarded-For $remote_addr` + 清空 `CF-Connecting-IP`）、`client_max_body_size >= 6m` 及 ACME 续签路径；`bash -n` 校验部署脚本并核对 `.env.example` 与所有 compose/脚本变量名一致（本机无 Docker 时 `docker build` 与 `nginx -t` 留待 VPS 实地验证）。
 
 ### Step 6：Playwright MCP 交互与浏览器零报错巡检
 

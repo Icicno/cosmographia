@@ -252,25 +252,31 @@
 
 | 方案 | 定位 | 架构组成 | 适用场景 |
 | :--- | :--- | :--- | :--- |
-| **方案 B（生产主用）** | 美西优化线路 VPS 全自托管 | Caddy + Next.js Standalone + 本地 PostgreSQL 16 + Cloudflare R2 直连 | 数据 100% 物理自主、无冷启动、无免费层暂停风险（1核 2G 即可流畅运行） |
-| **方案 C（生产主用）** | 美西优化线路 VPS + 云端库 | Caddy + Next.js Standalone + Supabase（**美西区域**）+ Cloudflare R2 直连 | 卸下 VPS 数据库运维负担，保留 Supabase Studio 可视化管理 |
+| **方案 B（生产主用）** | 美西优化线路 VPS 全自托管 | 宿主机 Nginx（Certbot/acme.sh 自动续签）+ Next.js Standalone + 本地 PostgreSQL 16 + Cloudflare R2 直连 | 数据 100% 物理自主、无冷启动、无免费层暂停风险（1核 2G 即可流畅运行，适配宿主机多站点共存） |
+| **方案 C（生产主用）** | 美西优化线路 VPS + 云端库 | 宿主机 Nginx（Certbot/acme.sh 自动续签）+ Next.js Standalone + Supabase（**美西区域**）+ Cloudflare R2 直连 | 卸下 VPS 数据库运维负担，保留 Supabase Studio 可视化管理，复用宿主机 Nginx |
 | **方案 A（部署预案）** | Serverless 备份预案 | Vercel + Supabase + Cloudflare R2 | 快速预览验证、VPS 故障灾备或海外访客分流 |
 
 ### 7.2 方案 B 与方案 C 核心运维要点
 
-* **方案 B（`docker-compose.pg.yml`）**：PostgreSQL 16 配置 `pg_isready` 健康检查，`web` 容器通过 `depends_on: { db: { condition: service_healthy } }` 确保就绪后再启动；启动入口执行 `npx prisma migrate deploy`；宿主机每日凌晨通过 `scripts/backup-pg.sh` 执行 `pg_dump` 经 `rclone` 同步至私有 R2 备份桶（`cosmographia-backups`）。
-* **方案 C（`docker-compose.supabase.yml`）**：VPS 位于美西优化线路，Supabase 项目**必须选美西区域（如 US West）**避免跨洋延迟；同时配置连接池 `DATABASE_URL` 与直连 `DIRECT_URL`；宿主机 `cron` 每 3 天运行 `scripts/supabase-keepalive.sh` 请求 `/api/health` 实现免费层永久保活。
+* **方案 B（`docker-compose.pg.yml`）**：不启容器化 Nginx，由宿主机已有 Nginx 反代；`cosmographia-web` 仅绑定 `127.0.0.1:3000:3000`；PostgreSQL 16 配置 `pg_isready` 健康检查，`web` 容器通过 `depends_on: { db: { condition: service_healthy } }` 确保就绪后再启动；启动入口执行 `npx prisma migrate deploy`；宿主机每日凌晨通过 `scripts/backup-pg.sh` 执行 `pg_dump` 经 `rclone` 同步至私有 R2 备份桶（`cosmographia-backups`）。
+* **方案 C（`docker-compose.supabase.yml`）**：仅运行 `cosmographia-web`（绑定 `127.0.0.1:3000:3000`），由宿主机 Nginx 反代并由 `certbot` / `acme.sh` 自动续签 TLS 证书；VPS 位于美西优化线路，Supabase 项目**必须选美西区域（如 US West）**避免跨洋延迟；同时配置连接池 `DATABASE_URL` 与直连 `DIRECT_URL`；宿主机 `cron` 每 3 天运行 `scripts/supabase-keepalive.sh` 请求 `/api/health` 实现免费层永久保活。
 * **方案 A（Vercel 预案）**：美西 VPS 异常时，导入 `cosmographia` 仓库至 Vercel 并填入方案 C 环境变量，5 分钟内切换 DNS CNAME 恢复服务。
 
-### 7.3 安全响应头（`Caddyfile` & `vercel.json` 强制配置）
+### 7.3 安全响应头与宿主机 Nginx 反代基线（`deploy/nginx/` & `vercel.json` 强制配置）
 
-生产入口必须统一注入以下 HTTP 安全响应头，且 CSP 精确放行 R2 自定义域名与 WebGL 所需协议：
+生产入口必须统一注入以下 HTTP 安全响应头（Nginx 需抽离独立 `security_headers.conf` 且全部带 `always`，避免子 `location` 覆写丢头或 4xx/5xx 漏头），且 CSP 精确放行 R2 自定义域名与 WebGL/Draco 所需协议：
 
 * `Strict-Transport-Security: max-age=31536000; includeSubDomains; preload`
 * `X-Frame-Options: DENY`
 * `X-Content-Type-Options: nosniff`
 * `Referrer-Policy: strict-origin-when-cross-origin`
-* `Content-Security-Policy`：`default-src 'self'`；`img-src 'self' https: data: blob:`（兼容外链正文图片与 R2 贴图）；`connect-src 'self' https://assets.<your-domain> https://cloudflareinsights.com`；`worker-src 'self' blob:`（兼容 WebGL/解码器 Worker）；`script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com`；`style-src 'self' 'unsafe-inline'`；`frame-ancestors 'none'`。
+* `Content-Security-Policy`：`default-src 'self'`；`img-src 'self' https: data: blob:`（兼容外链正文图片与 R2 贴图）；`connect-src 'self' https://assets.<your-domain> https://cloudflareinsights.com`；`worker-src 'self' blob:`（兼容 WebGL/解码器 Worker）；`script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://static.cloudflareinsights.com`；`style-src 'self' 'unsafe-inline'`；`frame-ancestors 'none'`。
+
+宿主机 Nginx（`deploy/nginx/cosmographia.conf`）还须落实以下反代红线：
+* 80 端口放行 `/.well-known/acme-challenge/` 供 `certbot`/`acme.sh` 自动续签，其余请求 301 跳转 HTTPS；443 启用 `http2 on` 与 `server_tokens off`；
+* 显式设置 `proxy_http_version 1.1`、`Host $host`、`X-Forwarded-Host $host`、`X-Forwarded-Proto $scheme`（保障 `verifyCsrfOrigin`、Secure Cookie 与 `src/proxy.ts` 移动端 307 跳转）；
+* 直面公网时强制设置 `X-Forwarded-For $remote_addr`、`X-Real-IP $remote_addr` 并清空 `CF-Connecting-IP ""`（防止伪造请求头绕过 `getClientIp()` 登录防爆破限流）；
+* 设置 `client_max_body_size 10m`（匹配 `/api/upload` 5 MB 上限及 multipart 开销）、`proxy_read_timeout 60s`（兼容 `/api/scrape` 降级超时），开启 `gzip`（含 `application/wasm`、`application/javascript`、`application/json`），**严禁对 `/` 开启忽略 `User-Agent` 的 `proxy_cache`**。
 
 ### 7.4 通用运维与轻量可观测性
 
@@ -290,4 +296,4 @@
 | **Phase 1** | **安全后端管道 + 3D 太阳系与升空（5 Worker 均衡拆分）** | 完成鉴权/CRUD/`/api/health`/SSRF 防护抓取/魔数校验 R2 上传 API 及 Vitest 单测；完成太阳系行星与太阳（1C）、小行星带与双彗星（1E）及 4.5s 地球升空（1D）；门禁 Agent 接线入 `page.tsx`。 |
 | **Phase 2** | **全套 2D UI + 移动端 `/archive` 分流与素材手册** | 完成主 HUD、5 形态阅读面板、星图检索、双模式管理员后台、`/archive` + `proxy.ts` 完整分流与 SEO 路由，并提前产出 `ASSETS_GUIDE.md` 启动人工素材准备。 |
 | **Phase 3** | **银河系 3D、深空奇观、全天球与着色器（5 Worker 均衡拆分）** | 完成银河系粒子（3A）、分层深空奇观（3E）、全天球星座深空视图（3B）、带 `logdepthbuf` 的 GLSL 着色器与 `<Bloom>` 后期（3C）、R2 2K/4K WebP 与三视图跃迁（3D）。 |
-| **Phase 4** | **深链联动、性能兜底、视觉巡检与双轨生产上线** | 完成 `c c` 快捷键与深链同步、性能分级与 WebGL2 降级、Caddy 安全头与可观测性配置、方案 B/C/A 脚手架及 Playwright MCP + 8 项人工三视图视觉巡检。 |
+| **Phase 4** | **深链联动、性能兜底、视觉巡检与双轨生产上线** | 完成 `c c` 快捷键与深链同步、性能分级与 WebGL2 降级、宿主机 Nginx 安全头与可观测性配置、方案 B/C/A 脚手架及 Playwright MCP + 8 项人工三视图视觉巡检。 |

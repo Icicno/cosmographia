@@ -1,0 +1,12 @@
+[
+  {
+    "AllowedOrigins": [
+      "https://<your-domain>",
+      "http://localhost:3000"
+    ],
+    "AllowedMethods": ["GET", "HEAD"],
+    "AllowedHeaders": ["Origin", "Range", "Accept"],
+    "ExposeHeaders": ["Content-Length", "Content-Type", "ETag"],
+    "MaxAgeSeconds": 86400
+  }
+]

@@ -1,0 +1,54 @@
+# ==============================================================================
+# Cosmographia · 宇宙纪实录 — Plan C: VPS App Container + Supabase (US-West)
+# Host already runs Nginx + certbot/acme.sh (NO containerized Nginx service).
+# cosmographia-web binds ONLY to 127.0.0.1:3000 for host Nginx reverse proxying.
+#
+# Required in `.env` (see `.env.example`, keep `uselibpqcompat=true&sslmode=require`):
+#   DATABASE_URL — Supabase US-West Transaction Pooler (port 6543, pgbouncer=true)
+#   DIRECT_URL   — Supabase US-West Session/Direct connection (port 5432, for migrations)
+#
+# Usage (recommended: deploy immutable commit SHA image from GHCR):
+#   COSMOGRAPHIA_IMAGE=ghcr.io/<owner>/cosmographia:<commit-sha> \
+#     docker compose -f docker-compose.supabase.yml up -d
+# ==============================================================================
+
+services:
+  web:
+    image: ${COSMOGRAPHIA_IMAGE:-cosmographia:local}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-}
+        NEXT_PUBLIC_R2_BASE_URL: ${NEXT_PUBLIC_R2_BASE_URL:-}
+        NEXT_PUBLIC_ASSETS_PROXY_URL: ${NEXT_PUBLIC_ASSETS_PROXY_URL:-}
+        NEXT_PUBLIC_CF_ANALYTICS_TOKEN: ${NEXT_PUBLIC_CF_ANALYTICS_TOKEN:-}
+    container_name: cosmographia-web
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOSTNAME: "0.0.0.0"
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set in .env for Supabase Plan C}
+      DIRECT_URL: ${DIRECT_URL:?DIRECT_URL must be set in .env for Supabase Plan C}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
