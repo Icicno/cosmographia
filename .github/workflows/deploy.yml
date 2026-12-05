@@ -96,6 +96,7 @@ jobs:
   #   vars.VPS_DEPLOY_ENABLED  = "true"
   #   vars.VPS_DEPLOY_DIR      = "/opt/cosmographia"
   #   vars.VPS_COMPOSE_FILE    = "docker-compose.pg.yml" (or "docker-compose.supabase.yml")
+  #   vars.VPS_APP_PORT        = "3000" (optional; auto-reads `PORT` from VPS `.env` if unset)
   #   secrets.VPS_HOST         = "<vps-ip-or-hostname>"
   #   secrets.VPS_USER         = "<ssh-user>"
   #   secrets.VPS_SSH_KEY      = "<private-key>"
@@ -114,12 +115,13 @@ jobs:
           IMAGE_REF: ${{ needs.build-and-push.outputs.image_ref }}
           DEPLOY_DIR: ${{ vars.VPS_DEPLOY_DIR || '/opt/cosmographia' }}
           COMPOSE_FILE: ${{ vars.VPS_COMPOSE_FILE || 'docker-compose.pg.yml' }}
+          VPS_APP_PORT: ${{ vars.VPS_APP_PORT || '' }}
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
           port: ${{ secrets.VPS_PORT || 22 }}
-          envs: IMAGE_REF,DEPLOY_DIR,COMPOSE_FILE
+          envs: IMAGE_REF,DEPLOY_DIR,COMPOSE_FILE,VPS_APP_PORT
           script_stop: true
           script: |
             set -euo pipefail
@@ -128,5 +130,10 @@ jobs:
             COSMOGRAPHIA_IMAGE="${IMAGE_REF}" docker compose -f "${COMPOSE_FILE}" pull web
             COSMOGRAPHIA_IMAGE="${IMAGE_REF}" docker compose -f "${COMPOSE_FILE}" up -d --remove-orphans
             sleep 5
-            curl --fail --silent --show-error --max-time 15 http://127.0.0.1:3000/api/health
+            APP_PORT="${VPS_APP_PORT}"
+            if [ -z "${APP_PORT}" ] && [ -f .env ]; then
+              APP_PORT="$(grep -E '^PORT=' .env | tail -n 1 | cut -d '=' -f 2- | tr -d "\"'[:space:]" || true)"
+            fi
+            APP_PORT="${APP_PORT:-3000}"
+            curl --fail --silent --show-error --max-time 15 "http://127.0.0.1:${APP_PORT}/api/health"
             echo ""

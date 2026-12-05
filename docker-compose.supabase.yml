@@ -1,7 +1,7 @@
 # ==============================================================================
 # Cosmographia · 宇宙纪实录 — Plan C: VPS App Container + Supabase (US-West)
 # Host already runs Nginx + certbot/acme.sh (NO containerized Nginx service).
-# cosmographia-web binds ONLY to 127.0.0.1:3000 for host Nginx reverse proxying.
+# cosmographia-web binds ONLY to 127.0.0.1:${PORT:-3000} for host Nginx reverse proxying.
 #
 # Required in `.env` (see `.env.example`, keep `uselibpqcompat=true&sslmode=require`):
 #   DATABASE_URL — Supabase US-West Transaction Pooler (port 6543, pgbouncer=true)
@@ -26,12 +26,12 @@ services:
     container_name: cosmographia-web
     restart: unless-stopped
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:${PORT:-3000}:${PORT:-3000}"
     env_file:
       - .env
     environment:
       NODE_ENV: production
-      PORT: "3000"
+      PORT: "${PORT:-3000}"
       HOSTNAME: "0.0.0.0"
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set in .env for Supabase Plan C}
       DIRECT_URL: ${DIRECT_URL:?DIRECT_URL must be set in .env for Supabase Plan C}
@@ -41,7 +41,7 @@ services:
           "CMD",
           "node",
           "-e",
-          "fetch('http://127.0.0.1:3000/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+          "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
         ]
       interval: 30s
       timeout: 10s

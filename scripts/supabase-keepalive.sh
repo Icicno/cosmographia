@@ -8,7 +8,8 @@
 #   0 4 */3 * * /opt/cosmographia/scripts/supabase-keepalive.sh >> /var/log/cosmographia-keepalive.log 2>&1
 #
 # Optional arguments / environment overrides:
-#   $1 or HEALTH_URL   (default: http://127.0.0.1:3000/api/health)
+#   $1 or HEALTH_URL   (default: http://127.0.0.1:${PORT:-3000}/api/health)
+#   PORT               (default: 3000 — used when $1 and HEALTH_URL are unset)
 #   MAX_RETRIES        (default: 3)
 #   RETRY_DELAY_SEC    (default: 5)
 #   TIMEOUT_SEC        (default: 15)
@@ -16,7 +17,8 @@
 
 set -euo pipefail
 
-HEALTH_URL="${1:-${HEALTH_URL:-http://127.0.0.1:3000/api/health}}"
+APP_PORT="${PORT:-3000}"
+HEALTH_URL="${1:-${HEALTH_URL:-http://127.0.0.1:${APP_PORT}/api/health}}"
 MAX_RETRIES="${MAX_RETRIES:-3}"
 RETRY_DELAY_SEC="${RETRY_DELAY_SEC:-5}"
 TIMEOUT_SEC="${TIMEOUT_SEC:-15}"
