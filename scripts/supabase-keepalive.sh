@@ -9,7 +9,8 @@
 #
 # Optional arguments / environment overrides:
 #   $1 or HEALTH_URL   (default: http://127.0.0.1:${PORT:-3000}/api/health)
-#   PORT               (default: 3000 — used when $1 and HEALTH_URL are unset)
+#   PORT               (default: read from `<repo>/.env`, falling back to 3000)
+#   ENV_FILE           (default: `<script_dir>/../.env`)
 #   MAX_RETRIES        (default: 3)
 #   RETRY_DELAY_SEC    (default: 5)
 #   TIMEOUT_SEC        (default: 15)
@@ -17,7 +18,14 @@
 
 set -euo pipefail
 
-APP_PORT="${PORT:-3000}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ENV_FILE="${ENV_FILE:-${SCRIPT_DIR}/../.env}"
+
+APP_PORT="${PORT:-}"
+if [[ -z "${APP_PORT}" && -f "${ENV_FILE}" ]]; then
+  APP_PORT="$(grep -E '^[[:space:]]*PORT=' "${ENV_FILE}" | tail -n 1 | cut -d '=' -f 2- | tr -d "\"'[:space:]" || true)"
+fi
+APP_PORT="${APP_PORT:-3000}"
 HEALTH_URL="${1:-${HEALTH_URL:-http://127.0.0.1:${APP_PORT}/api/health}}"
 MAX_RETRIES="${MAX_RETRIES:-3}"
 RETRY_DELAY_SEC="${RETRY_DELAY_SEC:-5}"
